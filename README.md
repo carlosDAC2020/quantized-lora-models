@@ -25,6 +25,8 @@ notebooks con los que se construyó.
 | Claim type (CLF) | ¿De qué tipo es? | Se adopta el adaptador | [ltv-lora-clf](https://huggingface.co/CarlosAGDev/ltv-lora-clf) |
 | Question generation (QA) | ¿Qué hay que averiguar? | No se adopta: modelo base con prompt | — |
 
+Los repositorios de los adaptadores en Hugging Face son privados por ahora: sin acceso, el enlace da error 404.
+
 ## Notebooks
 
 | Carpeta | Contenido |
@@ -39,6 +41,10 @@ notebooks con los que se construyó.
 
 El detalle de cada archivo está en [`notebooks/README.md`](notebooks/README.md). Las versiones antiguas se conservan como
 historial: no todas sus cifras siguen siendo válidas; las vigentes son las de la presentación.
+
+## Datasets
+
+Enlaces a los datos en Google Drive, con filas, fuente y licencia: [`datasets/README.md`](datasets/README.md).
 
 ## Datos y licencias
 
