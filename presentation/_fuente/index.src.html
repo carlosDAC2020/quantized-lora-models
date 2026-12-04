@@ -1,0 +1,2071 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Especializar sin reentrenar · LoRA y modelos cuantizados</title>
+<style>
+@font-face{font-family:"Inter";src:url(data:font/woff2;base64,__FONT_INTER__) format("woff2");font-weight:100 900;font-display:block}
+@font-face{font-family:"Space Grotesk";src:url(data:font/woff2;base64,__FONT_SG__) format("woff2");font-weight:300 700;font-display:block}
+@font-face{font-family:"JetBrains Mono";src:url(data:font/woff2;base64,__FONT_JBM__) format("woff2");font-weight:100 800;font-display:block}
+
+:root{
+  --bg:#F7F5F0;--surface:#FFFFFF;--surface2:#EFECE4;--ink:#1B1F24;--mut:#5B636E;--faint:#8C939B;--line:#DDD8CC;--dot:#DCD6C8;
+  --base:#64748B;--base-soft:#E6EAF0;--base-ink:#334155;
+  --lora:#5B4FD6;--lora-soft:#E9E6FC;--lora-ink:#3A2FA8;
+  --bits:#B8700A;--bits-soft:#FBEFD9;--bits-ink:#7A4A06;
+  --ok:#0F8A6A;--ok-soft:#DDF3EB;--err:#D2543A;--err-soft:#FBE5DF;
+  --ease:cubic-bezier(.2,.8,.2,1);--sans:"Inter",system-ui,sans-serif;--head:"Space Grotesk","Inter",sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+html[data-theme=dark]{
+  --bg:#0F1318;--surface:#161B22;--surface2:#1C232C;--ink:#E7E9EC;--mut:#9AA3AE;--faint:#6B7380;--line:#2A323C;--dot:#1D242D;
+  --base:#94A3B8;--base-soft:#1E2733;--base-ink:#CBD5E1;
+  --lora:#A39CF4;--lora-soft:#24204A;--lora-ink:#D3CFFB;
+  --bits:#F2B544;--bits-soft:#33270F;--bits-ink:#F8D58D;
+  --ok:#4FD1A5;--ok-soft:#0F2E26;--err:#F08B6E;--err-soft:#3A1C14;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg)}
+body{font-family:var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased;transition:background-color .4s,color .4s}
+button{font:inherit;color:inherit}
+.deck{position:fixed;inset:0;background:var(--bg);transition:background-color .4s}
+.stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--s,1));overflow:hidden}
+.stage::before{content:"";position:absolute;inset:0;background-image:radial-gradient(var(--dot) 1.7px,transparent 1.8px);background-size:32px 32px;transition:opacity .4s}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* chrome */
+.chrome{position:absolute;inset:0;pointer-events:none;z-index:5}
+.act{position:absolute;left:120px;top:58px;font:500 19px/1 var(--mono);letter-spacing:.14em;color:var(--mut);display:flex;align-items:center;gap:14px;text-transform:uppercase}
+.act i{width:14px;height:14px;border-radius:3px;background:var(--act-c,var(--base));display:inline-block;transition:background .4s}
+.counter{position:absolute;right:120px;top:58px;font:500 19px/1 var(--mono);color:var(--faint);letter-spacing:.06em}
+.counter b{color:var(--ink);font-weight:500}
+.progress{position:absolute;left:120px;right:120px;bottom:40px;display:flex;gap:10px}
+.progress .seg{flex:var(--n);display:flex;flex-direction:column;gap:9px}
+.progress .bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.progress .bar>span{display:block;height:100%;width:0;background:var(--ink);transition:width .5s var(--ease)}
+.progress .name{font:500 14px/1 var(--mono);letter-spacing:.1em;color:var(--faint);text-transform:uppercase;transition:color .3s}
+.progress .seg.here .name{color:var(--ink)}
+.badge-prov{position:absolute;right:120px;bottom:76px;font:500 15px/1 var(--mono);color:var(--bits-ink);background:var(--bits-soft);padding:8px 12px;border-radius:6px;letter-spacing:.04em;opacity:0;transition:opacity .3s}
+.badge-prov.show{opacity:1}
+
+/* slides */
+.slide{position:absolute;inset:0;padding:122px 120px 120px;opacity:0;visibility:hidden;transform:translateY(16px);transition:opacity .45s var(--ease),transform .45s var(--ease),visibility 0s linear .45s;z-index:2}
+.slide.active{opacity:1;visibility:visible;transform:none;transition:opacity .45s var(--ease),transform .45s var(--ease),visibility 0s}
+.slide .notes{display:none}
+.source{position:absolute;left:120px;bottom:78px;font:400 16px/1.3 var(--mono);color:var(--faint);max-width:1300px}
+h1.t{font:500 60px/1.08 var(--head);letter-spacing:-.015em;margin:0 0 14px;max-width:1560px}
+.lead{font:400 27px/1.45 var(--sans);color:var(--mut);margin:0;max-width:1400px}
+.k{font:500 17px/1 var(--mono);letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+[data-step]{opacity:0;transform:translateY(10px);transition:opacity .45s var(--ease),transform .45s var(--ease)}
+[data-step].on{opacity:1;transform:none}
+.seg-btns{display:flex;flex-wrap:wrap;gap:10px}
+.seg-btns button{pointer-events:auto;cursor:pointer;background:transparent;border:1.5px solid var(--line);border-radius:10px;padding:10px 18px;font:500 20px/1 var(--mono);color:var(--mut);transition:all .2s}
+.seg-btns button:hover{border-color:var(--mut);color:var(--ink)}
+.seg-btns button.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.metric .k{display:block;margin-bottom:10px}
+.metric .v{font:500 54px/1 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.metric .u{font:500 22px/1 var(--mono);color:var(--mut);margin-left:6px}
+.card{background:var(--surface);border:1.5px solid var(--line);border-radius:18px;transition:background .4s,border-color .4s}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;background:var(--line);outline:none;pointer-events:auto;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:30px;border-radius:50%;background:var(--lora);border:4px solid var(--bg);box-shadow:0 0 0 1.5px var(--lora)}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:var(--lora);border:4px solid var(--bg)}
+
+/* overlays */
+.blackout{position:fixed;inset:0;background:#000;z-index:50;opacity:0;pointer-events:none;transition:opacity .3s}
+.blackout.on{opacity:1;pointer-events:auto}
+.help{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 80%,transparent)}
+.help.on{display:flex}
+.help .card{padding:34px 40px;min-width:520px}
+.help h3{font:500 26px var(--head);margin:0 0 18px}
+.help table{font:400 18px/1.9 var(--sans);border-collapse:collapse}
+.help td:first-child{font:500 16px var(--mono);padding-right:28px;color:var(--mut)}
+.hint{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);font:500 14px var(--mono);color:var(--mut);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:9px 18px;z-index:30;transition:opacity .8s;letter-spacing:.03em}
+.hint.off{opacity:0}
+
+/* overview */
+.deck.ov .slide{visibility:visible;opacity:1;transform-origin:0 0;cursor:pointer;transition:transform .5s var(--ease),opacity .3s;outline:2px solid var(--line);background:var(--bg)}
+.deck.ov .slide.active{outline:4px solid var(--lora)}
+.deck.ov .slide *{pointer-events:none}
+.deck.ov .chrome{opacity:0}
+
+/* ------- slide: portada ------- */
+#s-portada .left{position:absolute;left:120px;top:250px;width:930px}
+#s-portada h1{font:500 104px/1 var(--head);letter-spacing:-.03em;margin:22px 0 30px}
+#s-portada h1 em{font-style:normal;color:var(--lora)}
+#s-portada .sub{font:400 32px/1.4 var(--sans);color:var(--mut);margin:0 0 54px}
+#s-portada .meta{font:500 20px/1.6 var(--mono);color:var(--faint);letter-spacing:.04em}
+#s-portada svg{position:absolute;right:100px;top:96px;width:760px;height:840px;overflow:visible}
+.gpu-frame{fill:none;stroke:var(--ink);stroke-width:3;stroke-dasharray:10 8}
+.blk{transition:all .8s var(--ease)}
+.lbl{font:500 22px var(--mono);fill:var(--mut)}
+.lbl-big{font:500 34px var(--head);fill:var(--ink)}
+
+/* ------- slide: snapping ------- */
+#s-snap .plot{position:absolute;left:96px;top:290px;width:1240px;height:600px}
+#s-snap .side{position:absolute;right:120px;top:300px;width:420px;display:flex;flex-direction:column;gap:36px}
+#snap-svg{overflow:visible}
+#snap-svg .lv{transition:transform .65s var(--ease),opacity .4s}
+#snap-svg .lv line{stroke:var(--bits);stroke-width:2.2}
+#snap-svg .lv.thin line{stroke-width:1}
+#snap-svg .dt{fill:var(--base);transition:transform .65s var(--ease),fill .4s}
+#snap-svg.snapped .dt{fill:var(--ink)}
+#snap-svg .er{fill:var(--err);transition:transform .65s var(--ease),opacity .35s;transform-origin:0 0}
+#snap-svg .ax{stroke:var(--line);stroke-width:2}
+#snap-svg .axl{font:500 18px var(--mono);fill:var(--faint)}
+.snap-cap{position:absolute;left:120px;bottom:118px;font:400 25px/1.4 var(--sans);color:var(--ink);max-width:1180px;min-height:70px;transition:opacity .3s}
+.snap-cap b{font-weight:500;color:var(--bits)}
+.legend{display:flex;gap:26px;font:400 18px var(--sans);color:var(--mut)}
+.legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:8px;vertical-align:-1px;background:var(--c)}
+.legend .ln::before{border-radius:0;height:3px;vertical-align:4px}
+
+/* ------- slide: morph ------- */
+#s-morph svg{position:absolute;left:96px;top:280px;width:1180px;height:640px;overflow:visible}
+#s-morph .side{position:absolute;right:120px;top:290px;width:470px;display:flex;flex-direction:column;gap:24px}
+#morph-svg rect.c{transition:fill-opacity .5s,opacity .5s}
+#morph-svg .g{transition:transform .8s var(--ease),opacity .5s}
+#morph-svg .lab{font:500 24px var(--mono);fill:var(--mut)}
+#morph-svg .labs{font:400 19px var(--mono);fill:var(--faint)}
+#morph-svg .op{font:500 64px var(--head);fill:var(--faint)}
+.formula{position:absolute;left:120px;bottom:132px;font:500 50px/1 var(--head);letter-spacing:-.01em}
+.formula .w{color:var(--base)} .formula .ab{color:var(--lora)} .formula .s{color:var(--bits)}
+.cmp-bar{height:22px;border-radius:5px;transition:width .5s var(--ease)}
+.ltv-card{padding:22px 26px;font:400 19px/1.65 var(--mono);color:var(--mut)}
+.ltv-card b{color:var(--ink);font-weight:500}
+
+/* ------- slide: hot-swap ------- */
+#s-swap .claim{position:absolute;left:120px;top:300px;width:500px;padding:30px 32px;min-height:300px}
+#s-swap .claim .ctext{font:400 29px/1.42 var(--sans);margin:16px 0 18px;transition:opacity .35s}
+#s-swap .claim .meta2{font:400 18px/1.5 var(--mono);color:var(--mut);transition:opacity .35s}
+#s-swap .claim .meta2 b{color:var(--ink);font-weight:500}
+#s-swap .hq{margin-top:16px;font:400 18px/1.5 var(--sans);color:var(--mut)}
+#s-swap .rig{position:absolute;left:680px;top:300px;width:560px;height:520px}
+.cart{position:absolute;top:0;width:130px;height:122px;border-radius:12px;border:2px solid var(--lora);background:var(--lora-soft);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:transform .75s var(--ease),opacity .4s,box-shadow .4s;z-index:3}
+.cart b{font:500 30px/1 var(--head);color:var(--lora-ink)}
+.cart small{font:500 14px/1 var(--mono);color:var(--lora-ink);opacity:.85;letter-spacing:.03em}
+.cart.rej{border-style:dashed;border-color:var(--err);background:var(--err-soft)}
+.cart.rej b,.cart.rej small{color:var(--err)}
+.cart.docked{box-shadow:0 0 0 6px color-mix(in srgb,var(--lora) 25%,transparent)}
+.cart.rej.docked{box-shadow:0 0 0 6px color-mix(in srgb,var(--err) 22%,transparent)}
+.base-blk{position:absolute;left:0;top:250px;width:560px;height:212px;border-radius:18px;border:2.5px solid var(--base);background:var(--base-soft);padding:46px 34px 0;transition:border-color .4s,background .4s}
+.base-blk.live{border-color:var(--lora)}
+.base-blk h3{font:500 38px/1 var(--head);margin:0 0 14px;color:var(--base-ink)}
+.base-blk p{font:400 21px/1.5 var(--sans);color:var(--mut);margin:0}
+.socket{position:absolute;left:206px;top:228px;width:148px;height:26px;border-radius:8px 8px 0 0;border:2.5px solid var(--base);border-bottom:none;background:var(--bg)}
+#s-swap .out{position:absolute;right:120px;top:296px;width:520px;display:flex;flex-direction:column;gap:14px}
+.orow{padding:15px 20px;transition:opacity .45s var(--ease),transform .45s var(--ease),border-color .3s}
+.orow .k{display:block;margin-bottom:12px}
+.line{display:grid;grid-template-columns:104px 1fr auto;gap:10px;align-items:baseline;margin-top:6px}
+.line .who{font:500 15px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--base)}
+.line .who.lo{color:var(--lora)}
+.line code{font:400 16px/1.4 var(--mono);color:var(--ink);word-break:break-word}
+.mk{font:500 13px/1 var(--mono);padding:5px 8px;border-radius:5px;white-space:nowrap}
+.mk.ok{color:var(--ok);background:var(--ok-soft)} .mk.bad{color:var(--err);background:var(--err-soft)}
+.qlist{margin:2px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.qlist li{font:400 16px/1.35 var(--sans)}
+.qlist li i{font:500 12px/1 var(--mono);font-style:normal;color:var(--bits-ink);background:var(--bits-soft);padding:4px 6px;border-radius:5px;margin-right:8px;vertical-align:2px}
+.qlist li.rep{color:var(--err)}
+.qlist li em{font:500 12px/1 var(--mono);font-style:normal;color:var(--err);border:1px solid var(--err);padding:3px 5px;border-radius:5px;margin-left:6px;vertical-align:2px}
+.final{position:absolute;left:680px;top:792px;width:560px;padding:16px 22px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}
+.final div{font:400 18px/1.35 var(--sans);color:var(--mut)}
+.final b{display:block;font:500 24px/1.2 var(--head);color:var(--ink);margin-bottom:4px}
+
+/* ------- slide: ajustar o instruir ------- */
+#s-fit .tabs{position:absolute;left:120px;top:296px}
+#s-fit .panel{position:absolute;left:120px;top:376px;width:1150px;height:500px;transition:opacity .35s}
+#s-fit .panel.hide{opacity:0;pointer-events:none}
+#s-fit .verdict{position:absolute;right:120px;top:296px;width:450px;padding:30px 32px;min-height:440px}
+.verdict .word{font:500 54px/1 var(--head);letter-spacing:-.01em;margin:16px 0 18px}
+.verdict p{font:400 20px/1.5 var(--sans);color:var(--mut);margin:0 0 14px}
+.verdict p b{color:var(--ink);font-weight:500}
+.verdict .but{color:var(--err)}
+.chips{display:flex;gap:10px;margin:0 0 22px;flex-wrap:wrap;align-items:center}
+.chips .k{margin-right:6px}
+.chips button{pointer-events:auto;cursor:pointer;background:transparent;border:1.5px solid var(--line);border-radius:999px;padding:8px 16px;font:500 17px/1 var(--mono);color:var(--mut)}
+.chips button.on{border-color:var(--ink);color:var(--ink);background:var(--surface)}
+.db{display:grid;grid-template-columns:270px 1fr 230px;gap:22px;align-items:center;height:58px}
+.db .nm{font:400 21px/1.2 var(--sans)}
+.db .nm small{display:block;font:400 14px/1.4 var(--mono);color:var(--faint)}
+.db .tr{position:relative;height:100%}
+.db .tr::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed var(--line)}
+.db .seg{position:absolute;top:calc(50% - 3px);height:6px;border-radius:3px;transition:left .6s var(--ease),width .6s var(--ease),background .3s}
+.db .dot{position:absolute;top:calc(50% - 11px);width:22px;height:22px;margin-left:-11px;border-radius:50%;transition:left .6s var(--ease)}
+.db .dot.b{background:var(--bg);border:3px solid var(--base)}
+.db .dot.a{background:var(--lora)}
+.db .v{font:500 22px/1 var(--mono);font-variant-numeric:tabular-nums;color:var(--mut)}
+.db .v b{color:var(--lora);font-weight:500}
+.db .v b.dn{color:var(--err)}
+.db.tot{border-top:1.5px solid var(--line);margin-top:6px}
+.axis{display:grid;grid-template-columns:270px 1fr 230px;gap:22px;font:400 14px var(--mono);color:var(--faint)}
+.axis div{display:flex;justify-content:space-between}
+.strip{display:flex;gap:14px;margin-top:22px;flex-wrap:wrap}
+.strip div{padding:12px 16px;border-radius:12px;background:var(--surface);border:1.5px solid var(--line);font:400 15px/1.4 var(--sans);color:var(--mut)}
+.strip b{display:block;font:500 25px/1.25 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
+.strip b span{color:var(--lora)}
+.legend2{display:flex;gap:24px;font:400 16px var(--sans);color:var(--mut);margin-top:14px}
+.legend2 span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:8px;vertical-align:-2px}
+.legend2 .lb::before{border:3px solid var(--base);width:10px;height:10px}
+.legend2 .la::before{background:var(--lora)}
+#qa-svg .ax{stroke:var(--line);stroke-width:1.5}
+#qa-svg .tk{font:400 15px var(--mono);fill:var(--faint)}
+#qa-svg .tl{font:500 17px var(--mono);fill:var(--mut)}
+#qa-svg .acc{fill:var(--ok-soft)}
+#qa-svg .acct{font:500 16px var(--mono);fill:var(--ok)}
+.summary{position:absolute;left:120px;right:120px;bottom:118px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px}
+.summary div{padding:18px 22px;border-radius:14px;font:400 21px/1.4 var(--sans);background:var(--surface);border:1.5px solid var(--line)}
+.summary b{font-weight:500}
+
+/* ------- utilidades ------- */
+.hbars .r{display:grid;grid-template-columns:150px 1fr 200px;gap:14px;align-items:center;height:40px}
+.hbars .r span:first-child{font:500 17px var(--mono);color:var(--mut)}
+.hbars .t{position:relative;height:24px;background:var(--surface2);border-radius:5px;overflow:visible}
+.hbars .f{position:absolute;left:0;top:0;bottom:0;border-radius:5px;transition:width .6s var(--ease)}
+.hbars .mk2{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--ink);transition:left .6s var(--ease)}
+.hbars .v{font:500 20px var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.panel-t{font:500 24px/1.2 var(--head);margin:0 0 6px}
+.panel-s{font:400 16px/1.4 var(--sans);color:var(--faint);margin:0 0 16px}
+.pending{font:400 18px/1.4 var(--mono);color:var(--bits-ink);background:var(--bits-soft);padding:10px 14px;border-radius:8px;display:inline-block}
+input.num{pointer-events:auto;font:500 26px var(--mono);color:var(--ink);background:var(--surface);border:1.5px solid var(--line);border-radius:10px;padding:10px 14px;width:260px;outline:none}
+input.num:focus{border-color:var(--lora)}
+
+/* ------- 2 · triaje ------- */
+#s-triaje .tri{position:absolute;left:120px;right:120px;top:320px;display:grid;grid-template-columns:1fr 64px 1fr 64px 1fr;align-items:stretch}
+.tcard{padding:28px 28px 24px;display:flex;flex-direction:column;gap:14px}
+.tcard h3{font:500 38px/1.1 var(--head);margin:0}
+.tcard p{font:400 21px/1.45 var(--sans);color:var(--mut);margin:0}
+.tcard code{font:400 16px/1.45 var(--mono);background:var(--surface2);padding:10px 12px;border-radius:8px;color:var(--ink)}
+.tcard small{font:400 17px/1.45 var(--sans);color:var(--faint);margin-top:auto}
+.tarrow{display:flex;align-items:center;justify-content:center}
+.tarrow svg{width:52px;height:24px;overflow:visible}
+.tarrow path{stroke:var(--faint);stroke-width:2.5;fill:none;stroke-dasharray:70;stroke-dashoffset:70;transition:stroke-dashoffset .6s var(--ease) .15s}
+.tarrow.on path{stroke-dashoffset:0}
+.tbase{position:absolute;left:120px;right:120px;top:778px;padding:24px 30px;border-radius:16px;border:2.5px solid var(--base);background:var(--base-soft);font:400 27px/1.4 var(--sans);color:var(--base-ink)}
+.tbase b{font-weight:500}
+
+/* ------- 3 · preguntas ------- */
+#s-preg .pq{position:absolute;left:120px;right:120px;top:320px;display:grid;grid-template-columns:repeat(3,1fr);gap:30px}
+.pqc{padding:34px 34px 38px;border-top:7px solid var(--c)}
+.pqc .n{font:500 118px/1 var(--head);color:var(--c);display:block;margin-bottom:22px}
+.pqc h3{font:500 46px/1.1 var(--head);margin:14px 0 18px}
+.pqc p{font:400 23px/1.5 var(--sans);color:var(--mut);margin:0}
+
+/* ------- 4 · calculadora ------- */
+#s-calc .ctl{position:absolute;left:120px;right:120px;top:292px;display:grid;grid-template-columns:auto auto auto;justify-content:start;gap:56px}
+#s-calc .ctl .k{display:block;margin-bottom:12px}
+#calc-pwrap{transition:opacity .3s}
+#calc-pwrap.off{opacity:.3;pointer-events:none}
+.calc-total{position:absolute;left:120px;top:430px;display:flex;align-items:baseline;gap:12px}
+.calc-total .mono{font:500 120px/1 var(--mono);letter-spacing:-.03em}
+.calc-total .u{font:500 36px var(--mono);color:var(--mut)}
+.calc-desc{position:absolute;left:120px;top:566px;font:400 23px/1.45 var(--sans);color:var(--mut);max-width:1500px}
+.calc-bar{position:absolute;left:120px;right:120px;top:680px;height:64px;background:var(--surface2);border-radius:10px}
+.calc-bar .sg{position:absolute;top:0;bottom:0;transition:left .6s var(--ease),width .6s var(--ease)}
+.calc-bar .gpu{position:absolute;top:-46px;bottom:-14px;border-left:2.5px dashed var(--ink);z-index:2}
+.calc-bar .gpu span{position:absolute;top:0;left:8px;font:500 17px/1 var(--mono);white-space:nowrap;color:var(--ink)}
+.calc-bar .gpu.l4{border-left-color:var(--ok)} .calc-bar .gpu.l4 span{color:var(--ok)}
+.calc-bar .ovf{position:absolute;right:-6px;top:50%;transform:translate(100%,-50%);font:500 20px var(--mono);color:var(--err)}
+.calc-ticks{position:absolute;left:120px;right:120px;top:758px;height:20px;font:400 15px var(--mono);color:var(--faint)}
+.calc-ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.calc-leg{position:absolute;left:120px;top:806px;display:flex;gap:28px;flex-wrap:wrap;font:400 19px var(--sans);color:var(--mut)}
+.calc-leg i{display:inline-block;width:16px;height:16px;border-radius:4px;margin-right:8px;vertical-align:-2px}
+.calc-leg b{font:500 19px var(--mono);color:var(--ink);margin-left:6px}
+.calc-fit{position:absolute;left:120px;top:860px;display:flex;gap:12px;flex-wrap:wrap}
+.calc-fit span{font:500 17px var(--mono);padding:8px 12px;border-radius:8px}
+.calc-fit .y{color:var(--ok);background:var(--ok-soft)} .calc-fit .n{color:var(--err);background:var(--err-soft)}
+
+/* ------- 5 · formatos ------- */
+#s-fmt .fin{position:absolute;left:120px;top:290px;display:flex;gap:16px;align-items:center}
+#s-fmt .fin .seg-btns button{font-size:17px;padding:8px 14px}
+#s-fmt .ftab{position:absolute;left:120px;right:120px;top:390px}
+.frow{display:grid;grid-template-columns:110px 760px 110px 150px 1fr;gap:18px;align-items:center;height:96px;border-bottom:1.5px solid var(--line)}
+.frow.hd{height:40px;font:500 15px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
+.frow .nm{font:500 28px var(--mono)}
+.bits{display:flex;gap:3px;flex-wrap:nowrap}
+.bits i{width:20px;height:34px;border-radius:4px;display:block}
+.bits i.s{background:var(--err)} .bits i.e{background:var(--bits)} .bits i.m{background:var(--base)} .bits i.n{background:var(--lora)}
+.frow .by{font:500 24px var(--mono)}
+.frow .gb{font:500 22px var(--mono);color:var(--mut)}
+.frow .val{font:500 22px/1.3 var(--mono)}
+.frow .val small{display:block;font:400 15px/1.4 var(--mono);color:var(--faint)}
+.fleg{position:absolute;left:120px;bottom:118px;display:flex;gap:26px;font:400 18px var(--sans);color:var(--mut)}
+.fleg i{display:inline-block;width:14px;height:22px;border-radius:3px;margin-right:8px;vertical-align:-5px}
+
+/* ------- 6 · escalar y redondear ------- */
+#s-scale .sgrid{position:absolute;left:120px;top:372px;display:grid;grid-template-columns:330px repeat(8,150px);row-gap:14px}
+.sgrid .rl{font:500 19px/1.3 var(--mono);color:var(--mut);display:flex;align-items:center}
+.sgrid .c{font:500 28px var(--mono);font-variant-numeric:tabular-nums;text-align:center;padding:14px 0;border-radius:10px;background:var(--surface);border:1.5px solid var(--line);margin-right:10px;transition:background .3s,border-color .3s,color .3s}
+.sgrid .c.mx{border-color:var(--bits);background:var(--bits-soft);color:var(--bits-ink)}
+.sgrid .c.q{color:var(--bits-ink)}
+.sgrid .rowg{display:contents}
+#s-scale .side{position:absolute;left:120px;top:286px;display:flex;align-items:center;gap:18px}
+.scale-note{position:absolute;left:120px;top:800px;font:400 26px/1.5 var(--sans);color:var(--ink);max-width:1500px}
+.scale-note .mono{color:var(--bits)}
+.sformula{position:absolute;left:120px;bottom:122px;font:500 40px/1 var(--head)}
+.sformula .q{color:var(--bits)}
+
+/* ------- 8 · bloques ------- */
+#s-block svg{position:absolute;left:96px;top:290px;width:1240px;height:620px;overflow:visible}
+#s-block .side{position:absolute;right:120px;top:300px;width:420px;display:flex;flex-direction:column;gap:34px}
+#block-svg .bar{transition:all .5s var(--ease)}
+#block-svg .dq{transition:transform .5s var(--ease)}
+#block-svg .pt{font:500 22px var(--head);fill:var(--ink)}
+#block-svg .ps{font:400 16px var(--mono);fill:var(--faint)}
+#block-svg .g2{transition:opacity .45s}
+
+/* ------- 9 · NF4 ------- */
+#s-nf4 svg{position:absolute;left:96px;top:300px;width:1160px;height:560px;overflow:visible}
+#nf4-svg .hb{fill:var(--base);opacity:.45}
+#nf4-svg .lv{stroke:var(--bits);stroke-width:2.5;transition:transform .6s var(--ease),opacity .4s}
+#nf4-svg .curve{fill:none;stroke:var(--ink);stroke-width:2;stroke-dasharray:6 6;transition:opacity .4s}
+#nf4-svg .tk{font:400 16px var(--mono);fill:var(--faint)}
+#s-nf4 .side{position:absolute;right:120px;top:300px;width:470px;display:flex;flex-direction:column;gap:26px}
+.occ{display:flex;align-items:flex-end;gap:5px;height:150px;border-bottom:1.5px solid var(--line);position:relative}
+.occ i{flex:1;background:var(--bits);border-radius:3px 3px 0 0;transition:height .6s var(--ease)}
+.occ .ideal{position:absolute;left:0;right:0;border-top:2px dashed var(--ink)}
+
+/* ------- 10 · double quant ------- */
+#s-dq .dqrow{position:absolute;left:120px;right:120px;display:grid;grid-template-columns:330px 1fr;gap:26px;align-items:center}
+.dqrow .nm{font:500 26px/1.25 var(--head)}
+.dqrow .nm small{display:block;font:400 17px/1.4 var(--sans);color:var(--mut);margin-top:6px}
+.cells{display:flex;align-items:center;gap:14px}
+.c64{display:grid;grid-template-columns:repeat(32,16px);gap:3px}
+.c64 i{width:16px;height:16px;border-radius:3px;background:var(--base);opacity:.75}
+.amx{height:40px;border-radius:6px;background:var(--bits);display:flex;align-items:center;justify-content:center;font:500 16px var(--mono);color:var(--bg);transition:width .7s var(--ease)}
+.grp{height:40px;width:22px;border-radius:6px;background:var(--err);opacity:.85}
+.dqv{font:500 34px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dqv small{font:400 18px var(--mono);color:var(--mut)}
+.dqsave{position:absolute;left:120px;right:120px;top:790px;display:flex;gap:18px}
+.dqsave div{padding:18px 22px;border-radius:14px;background:var(--surface);border:1.5px solid var(--line);font:400 19px/1.45 var(--sans);color:var(--mut)}
+.dqsave b{display:block;font:500 34px/1.2 var(--mono);color:var(--ink)}
+
+/* ------- 11 · benchmark ------- */
+#s-bench .bgrid{position:absolute;left:120px;right:120px;top:300px;display:grid;grid-template-columns:1fr 1fr;gap:26px 50px}
+#s-bench .bp{min-height:280px}
+.stk{display:flex;height:24px;border-radius:5px;overflow:hidden;background:var(--surface2)}
+.stk i{display:block;height:100%;transition:flex .6s var(--ease)}
+.bwait{position:absolute;left:120px;right:120px;top:300px;bottom:150px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;text-align:center}
+.bwait h3{font:500 34px var(--head);margin:0}
+.bwait p{font:400 21px/1.5 var(--sans);color:var(--mut);max-width:900px;margin:0}
+
+
+/* ------- 12 · 16 bytes ------- */
+#s-full .bytes{position:absolute;left:120px;top:330px;display:grid;grid-template-columns:repeat(16,92px);gap:8px}
+#s-full .by{height:92px;border-radius:10px;border:2px dashed var(--line);transition:background .5s,border-color .5s}
+#s-full .by.on{border-style:solid}
+#s-full .blabs{position:absolute;left:120px;top:436px;display:grid;grid-template-columns:repeat(16,92px);gap:8px}
+#s-full .bl{font:500 17px/1.3 var(--mono);text-align:center;color:var(--mut)}
+#s-full .bl b{display:block;font:500 22px var(--mono);color:var(--ink)}
+#s-full .tot{position:absolute;left:120px;top:540px;font:500 30px var(--head)}
+#s-full .tot .mono{font-size:30px}
+.scale-bar{position:absolute;left:120px;right:120px;height:56px;border-radius:10px;background:var(--surface2)}
+.scale-bar .f{position:absolute;left:0;top:0;bottom:0;border-radius:10px;transition:width .8s var(--ease)}
+.scale-bar .l4{position:absolute;top:-40px;bottom:-10px;border-left:2.5px dashed var(--ok)}
+.scale-bar .l4 span{position:absolute;left:8px;top:0;font:500 17px var(--mono);color:var(--ok);white-space:nowrap}
+.scale-bar .lab{position:absolute;left:18px;top:50%;transform:translateY(-50%);font:500 22px var(--mono);color:var(--bg)}
+.scale-bar .lab2{position:absolute;right:18px;top:50%;transform:translateY(-50%);font:500 22px var(--mono);color:var(--ink)}
+
+/* ------- 14 · capas ------- */
+#s-layers .blk{position:absolute;left:120px;top:300px;width:900px;height:600px}
+.dec{position:absolute;inset:0;border:2px solid var(--line);border-radius:22px;padding:26px 28px}
+.dec .k{display:block;margin-bottom:18px}
+.mods{display:flex;flex-direction:column;gap:16px}
+.mgrp{border-radius:14px;padding:16px 18px;background:var(--surface2)}
+.mgrp h4{font:500 21px var(--head);margin:0 0 12px;color:var(--mut)}
+.mrow{display:flex;gap:12px;flex-wrap:wrap}
+.mod{font:500 20px var(--mono);padding:12px 16px;border-radius:10px;background:var(--surface);border:2px solid var(--base);color:var(--base-ink);transition:border-color .4s,background .4s,color .4s}
+.mod.no{border-style:dashed;border-color:var(--line);color:var(--faint)}
+#s-layers.lit .mod.lin{border-color:var(--lora);background:var(--lora-soft);color:var(--lora-ink)}
+.mod small{font:400 14px var(--mono);margin-left:8px;opacity:.8}
+#s-layers .side{position:absolute;right:120px;top:300px;width:560px;display:flex;flex-direction:column;gap:22px}
+
+/* ------- 15 · hiperparámetros ------- */
+#s-hyper .ht{position:absolute;left:120px;top:296px;width:1080px}
+.hr{display:grid;grid-template-columns:300px 1fr;gap:18px;padding:13px 18px;border-radius:12px;border:2px solid transparent;transition:border-color .3s,background .3s;cursor:pointer;pointer-events:auto}
+.hr .a{font:400 20px/1.35 var(--sans);color:var(--mut)}
+.hr .b{font:500 20px/1.35 var(--mono)}
+.hr.on{border-color:var(--lora);background:var(--lora-soft)}
+.hr.on .a{color:var(--lora-ink)}
+#s-hyper .hexp{position:absolute;right:120px;top:296px;width:470px;padding:28px 30px;min-height:360px}
+.hexp h3{font:500 34px/1.15 var(--head);margin:14px 0 16px;color:var(--lora)}
+.hexp p{font:400 21px/1.55 var(--sans);color:var(--mut);margin:0 0 12px}
+.hexp code{font:500 19px var(--mono);color:var(--ink)}
+
+/* ------- 16 · SVD ------- */
+#s-svd svg{position:absolute;left:96px;top:300px;width:1160px;height:580px;overflow:visible}
+#svd-svg .ax{stroke:var(--line);stroke-width:1.5}
+#svd-svg .tk{font:400 16px var(--mono);fill:var(--faint)}
+#svd-svg .tl{font:500 18px var(--mono);fill:var(--mut)}
+#svd-svg path.cw{fill:none;stroke:var(--base);stroke-width:3.5;transition:opacity .5s}
+#svd-svg path.cd{fill:none;stroke:var(--lora);stroke-width:3.5;transition:opacity .5s}
+#s-svd .side{position:absolute;right:120px;top:300px;width:470px;display:flex;flex-direction:column;gap:30px}
+.rtab{margin-top:14px;border-top:1.5px solid var(--line)}
+.rtab div{display:grid;grid-template-columns:80px 1fr 1fr;padding:8px 0;border-bottom:1.5px solid var(--line);font:500 22px var(--mono);font-variant-numeric:tabular-nums}
+.rtab div.hd{font:500 14px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
+.rtab div:nth-child(2) span:first-child{color:var(--lora)}
+
+/* ------- 17 · QLoRA ------- */
+#s-qlora svg{position:absolute;left:96px;top:290px;width:1180px;height:560px;overflow:visible}
+#ql-svg .bx{stroke-width:2.5;rx:14}
+#ql-svg .t1{font:500 26px var(--head)}
+#ql-svg .t2{font:400 17px var(--mono)}
+#ql-svg .fw{stroke:var(--ink);stroke-width:3;fill:none;marker-end:url(#arr);stroke-dasharray:400;stroke-dashoffset:400;transition:stroke-dashoffset .8s var(--ease)}
+#ql-svg .fw.on{stroke-dashoffset:0}
+#ql-svg .bw{stroke:var(--err);stroke-width:3;fill:none;marker-end:url(#arr2);stroke-dasharray:10 8;transition:opacity .5s}
+#ql-svg .g{transition:opacity .5s}
+#s-qlora .side{position:absolute;right:120px;top:300px;width:440px;display:flex;flex-direction:column;gap:20px}
+#ql-mem .r{grid-template-columns:120px 1fr 100px}
+
+/* ------- 18 · servir ------- */
+#s-serve .opts{position:absolute;left:120px;right:120px;top:300px;display:grid;grid-template-columns:1fr 1fr;gap:30px}
+.opt{padding:30px 32px}
+.opt h3{font:500 34px/1.15 var(--head);margin:12px 0 14px}
+.opt p{font:400 21px/1.5 var(--sans);color:var(--mut);margin:0 0 10px}
+.opt .pro{color:var(--ok)} .opt .con{color:var(--err)}
+pre.code{font:400 19px/1.6 var(--mono);background:var(--surface);border:1.5px solid var(--line);border-radius:14px;padding:20px 24px;margin:0;color:var(--ink);white-space:pre;overflow:hidden}
+pre.code .c{color:var(--faint)} pre.code .s{color:var(--ok)} pre.code .k2{color:var(--lora)} pre.code .n{color:var(--bits)}
+#s-serve .code{position:absolute;left:120px;top:640px;width:1000px}
+#s-serve .nums{position:absolute;right:120px;top:640px;width:520px;display:flex;flex-direction:column;gap:14px}
+
+/* ------- 21 · fallas ------- */
+#s-fail .colA{position:absolute;left:120px;top:300px;width:800px}
+#s-fail .colB{position:absolute;right:120px;top:300px;width:800px}
+.cmp{display:grid;grid-template-columns:300px 1fr 1fr;gap:12px;align-items:baseline;padding:12px 0;border-bottom:1.5px solid var(--line)}
+.cmp.hd{font:500 15px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding-top:0}
+.cmp .nm{font:400 21px/1.3 var(--sans)}
+.cmp .nm small{display:block;font:400 15px var(--mono);color:var(--faint)}
+.cmp .v{font:500 26px var(--mono);font-variant-numeric:tabular-nums}
+.cmp .v b{font-weight:500}
+.cmp .up{color:var(--lora)} .cmp .dn{color:var(--err)}
+.lesson{position:absolute;left:120px;right:120px;bottom:118px;padding:20px 26px;border-radius:14px;border:2px solid var(--ink);font:400 24px/1.45 var(--sans)}
+.lesson b{font-weight:500}
+
+/* ------- 22 · lo que el F1 no ve ------- */
+#s-f1 .big{position:absolute;left:120px;top:310px;display:flex;gap:26px}
+#s-f1 .bigc{padding:22px 28px;min-width:300px}
+#s-f1 .bigc b{display:block;font:500 64px/1 var(--mono);margin:12px 0 8px}
+#s-f1 .bigc span{font:400 18px/1.4 var(--sans);color:var(--mut)}
+#s-f1 .prof{position:absolute;left:120px;right:120px;top:560px;display:grid;grid-template-columns:repeat(4,1fr);gap:30px}
+.pf h4{font:500 22px var(--head);margin:0 0 6px}
+.pf p{font:400 15px/1.4 var(--sans);color:var(--faint);margin:0 0 14px;min-height:42px}
+.pfr{display:grid;grid-template-columns:110px 1fr 76px;gap:10px;align-items:center;height:36px}
+.pfr span:first-child{font:500 15px var(--mono);color:var(--mut)}
+.pfr .t{height:20px;background:var(--surface2);border-radius:4px;position:relative}
+.pfr .f{position:absolute;left:0;top:0;bottom:0;border-radius:4px;transition:width .7s var(--ease)}
+.pfr .v{font:500 18px var(--mono);text-align:right}
+
+/* ------- 23 · cierre ------- */
+#s-end .tree{position:absolute;left:120px;top:300px;width:1000px}
+.q0{padding:22px 28px;border-radius:16px;border:2px solid var(--ink);font:500 30px/1.25 var(--head);display:inline-block}
+.br{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:40px;position:relative}
+.br .card{padding:24px 26px}
+.br h3{font:500 32px/1.15 var(--head);margin:10px 0 10px}
+.br p{font:400 20px/1.5 var(--sans);color:var(--mut);margin:0}
+#s-end .recs{position:absolute;right:120px;top:300px;width:540px;display:flex;flex-direction:column;gap:14px}
+.rec{padding:16px 20px;border-left:5px solid var(--ok);background:var(--surface);border-radius:0;font:400 20px/1.45 var(--sans)}
+.rec b{font-weight:500}
+#s-end .recap{position:absolute;left:120px;right:120px;bottom:118px;display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.recap div{padding:16px 22px;border-radius:14px;background:var(--surface);border:1.5px solid var(--line);font:400 20px/1.4 var(--sans);color:var(--mut)}
+.recap b{display:block;font:500 24px var(--head);color:var(--ink);margin-bottom:4px}
+
+/* ------- A2 · código ------- */
+#s-code pre.code{position:absolute;left:120px;top:280px;width:1160px;font-size:19px;line-height:1.55;padding:22px 26px}
+#s-code .ln{display:block;transition:opacity .4s}
+#s-code .dim .ln{opacity:.28}
+#s-code .dim .ln.hl{opacity:1}
+#s-code .side{position:absolute;right:120px;top:290px;width:400px;padding:26px 28px}
+#s-code .side h3{font:500 30px/1.15 var(--head);margin:12px 0 12px}
+#s-code .side p{font:400 20px/1.5 var(--sans);color:var(--mut);margin:0}
+
+/* ------- A3 · referencias ------- */
+#s-refs ol{position:absolute;left:120px;right:120px;top:290px;margin:0;padding:0 0 0 34px;font:400 23px/1.5 var(--sans);color:var(--ink)}
+#s-refs li{margin-bottom:16px;padding-left:8px}
+#s-refs li span{color:var(--mut)}
+#s-refs li i{color:var(--mut)}
+
+@media (prefers-reduced-motion: reduce){*{transition-duration:0s!important;animation:none!important}}
+
+/* presenter */
+body.presenter{overflow:auto;background:var(--bg)}
+.pv{display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:auto 1fr;gap:18px;padding:18px;height:100vh;color:var(--ink)}
+.pv .frame{position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.pv iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.pv .col{display:flex;flex-direction:column;gap:14px;min-height:0}
+.pv .timer{font:500 44px var(--mono);font-variant-numeric:tabular-nums}
+.pv .clock{font:500 18px var(--mono);color:var(--mut)}
+.pv .notes-box{font:400 21px/1.55 var(--sans);overflow:auto;padding:16px 20px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-height:0;flex:1}
+.pv .notes-box p{margin:0 0 12px}
+.pv .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pv button{cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font:500 15px var(--mono)}
+.pv .lbl{font:500 13px var(--mono);letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+
+@media print{
+  @page{size:1920px 1080px;margin:0}
+  html,body{overflow:visible;height:auto}
+  .deck{position:static}
+  .stage{position:relative;left:0;top:0;transform:none;width:1920px;height:auto;overflow:visible}
+  .stage::before{display:none}
+  .slide{position:relative;width:1920px;height:1080px;opacity:1!important;visibility:visible!important;transform:none!important;page-break-after:always;break-after:page;overflow:hidden;background-image:radial-gradient(var(--dot) 1.7px,transparent 1.8px);background-size:32px 32px}
+  [data-step]{opacity:1!important;transform:none!important}
+  .chrome,.hint,.help,.blackout{display:none!important}
+  *{transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+<div class="stage" id="stage">
+
+<!-- ============ 1 · PORTADA ============ -->
+<section class="slide" id="s-portada" data-num="1" data-steps="2" data-title="Portada">
+  <div class="left">
+    <div class="k">Clase de maestría · proyecto LTV</div>
+    <h1>Especializar<br><em>sin reentrenar</em></h1>
+    <p class="sub">LoRA y modelos cuantizados, contados desde un proyecto real: un modelo abierto pequeño, tres decisiones de triaje y una GPU L4 en Colab.</p>
+    <div class="meta">Carlos Agamez · noviembre 2026</div>
+  </div>
+  <svg id="cover-svg" viewBox="0 0 760 840"></svg>
+  <aside class="notes">
+    <p>Abrir con el problema, no con la técnica: el modelo es Gemma 4 E2B (5,1 B parámetros) y los adaptadores se entrenaron en Google Colab con una L4 de 24 GB.</p>
+    <p>Paso 0: un ajuste completo en bf16 con AdamW necesita del orden de 16 bytes por parámetro (pesos, gradientes, dos momentos y copia maestra): ≈ 82 GB. Es una estimación, sin contar activaciones. No cabe en la L4.</p>
+    <p>→ Paso 1: QLoRA. Las capas lineales del base se guardan en NF4 y quedan congeladas; solo se entrena una corrección pequeña. Estimación: unos 7 GB sin activaciones. Ya cabe.</p>
+    <p>→ Paso 2: encima van los adaptadores. En el paper se adoptaron dos: CW y CLF.</p>
+    <p>Pregunta al grupo: ¿cuántos han hecho fine-tuning completo de un modelo? ¿Con qué GPU?</p>
+  </aside>
+</section>
+
+<!-- ============ 2 · TRIAJE ============ -->
+<section class="slide" id="s-triaje" data-num="2" data-steps="4" data-title="El triaje: tres decisiones">
+  <h1 class="t">Antes de verificar, hay que decidir qué verificar</h1>
+  <p class="lead">Llegan más afirmaciones de las que se pueden revisar. El triaje toma tres decisiones, en orden, antes de buscar evidencia.</p>
+  <div class="tri">
+    <div class="tcard card" data-step="1"><span class="k">1 · CW · check-worthiness</span><h3>¿Merece verificarse?</h3><p>Es de interés público y se puede verificar con evidencia.</p><code>{"check_worthy": true}</code><small>Una afirmación perdida nunca llega a un verificador; una falsa alarma solo cuesta tiempo de revisión.</small></div>
+    <div class="tarrow" data-step="2"><svg viewBox="0 0 52 24"><path d="M2 12 H48 M38 3 L50 12 L38 21"/></svg></div>
+    <div class="tcard card" data-step="2"><span class="k">2 · CLF · tipificación</span><h3>¿De qué tipo es?</h3><p>Todos los tipos de AVeriTeC que apliquen: puede tener más de uno.</p><code>{"claim_types": ["Event/Property Claim"]}</code><small>evento o propiedad · numérica · causal · verificación de cita · postura</small></div>
+    <div class="tarrow" data-step="3"><svg viewBox="0 0 52 24"><path d="M2 12 H48 M38 3 L50 12 L38 21"/></svg></div>
+    <div class="tcard card" data-step="3"><span class="k">3 · QA · preguntas</span><h3>¿Qué hay que averiguar?</h3><p>Las subpreguntas que un verificador buscaría, con el tipo de respuesta esperado.</p><code>{"questions": [{"question": "…", "answer_type": "Boolean"}]}</code><small>Extractive · Abstractive · Boolean</small></div>
+  </div>
+  <div class="tbase" data-step="4">Las tres con <b>un solo modelo abierto y pequeño: Gemma 4 E2B</b>. La pregunta del paper: en cada paso, ¿<b style="color:var(--lora)">entrenar un adaptador LoRA</b> o <b>instruir al modelo base</b>?</div>
+  <div class="source">Fuente: paper de triaje, versión corta (15-nov-2026), resumen y secciones 4–6</div>
+  <aside class="notes">
+    <p>Contexto del caso que vamos a usar toda la clase. Una sala de redacción no puede verificar todo: primero hace triaje, como en urgencias.</p>
+    <p>→ CW decide si vale la pena verificar. Sus dos errores no cuestan lo mismo: una afirmación perdida no vuelve; una falsa alarma solo cuesta tiempo.</p>
+    <p>→ CLF dice de qué tipo es (los cinco tipos de AVeriTeC; una afirmación puede tener varios).</p>
+    <p>→ QA la convierte en preguntas buscables. No busca evidencia ni da un veredicto: prepara la investigación.</p>
+    <p>→ La pregunta que responde el paper, y que guía la clase: en cada paso, ¿entrenar un adaptador o instruir al modelo base?</p>
+  </aside>
+</section>
+
+<!-- ============ 3 · PREGUNTAS GUÍA ============ -->
+<section class="slide" id="s-preg" data-num="3" data-steps="3" data-title="Tres preguntas guía">
+  <h1 class="t">Tres preguntas para hoy</h1>
+  <p class="lead">Cada acto responde una.</p>
+  <div class="pq">
+    <div class="pqc card" data-step="1" style="--c:var(--bits)"><span class="n">1</span><span class="k">Acto I · cuantización</span><h3>¿Cómo cabe?</h3><p>Representar los pesos con menos bits: de bf16 a INT8 y a NF4, y qué se pierde en el camino.</p></div>
+    <div class="pqc card" data-step="2" style="--c:var(--lora)"><span class="n">2</span><span class="k">Acto II · LoRA y QLoRA</span><h3>¿Cómo se especializa?</h3><p>Congelar el modelo y entrenar una corrección de bajo rango, encima de una base en 4 bits.</p></div>
+    <div class="pqc card" data-step="3" style="--c:var(--ok)"><span class="n">3</span><span class="k">Acto III · paper de triaje</span><h3>¿Cuándo conviene?</h3><p>Adaptador contra modelo base, con el mismo prompt, en las tres decisiones del triaje.</p></div>
+  </div>
+  <aside class="notes">
+    <p>Mapa de la clase. La barra de abajo muestra en qué acto estamos.</p>
+    <p>Acto I: cuantización (31 min). Acto II: LoRA y QLoRA (30 min). Acto III: los resultados del paper (30 min). Cierre (7 min) y preguntas abiertas.</p>
+  </aside>
+</section>
+
+<!-- ============ 4 · CALCULADORA ============ -->
+<section class="slide" id="s-calc" data-num="4" data-steps="3" data-title="¿Dónde se va la memoria?">
+  <h1 class="t">¿Dónde se va la memoria?</h1>
+  <p class="lead">Solo pesos y estado de entrenamiento: sin activaciones ni KV cache, que siempre piden algo más.</p>
+  <div class="ctl">
+    <div><span class="k">Modelo</span><div class="seg-btns" id="calc-m"></div></div>
+    <div><span class="k">Qué hacemos</span><div class="seg-btns" id="calc-mode"></div></div>
+    <div id="calc-pwrap"><span class="k">Precisión de los pesos</span><div class="seg-btns" id="calc-p"></div></div>
+  </div>
+  <div class="calc-total"><span class="mono" id="calc-gb">—</span><span class="u">GB</span></div>
+  <div class="calc-desc" id="calc-desc"></div>
+  <div class="calc-bar" id="calc-bar"></div>
+  <div class="calc-ticks" id="calc-ticks"></div>
+  <div class="calc-leg" id="calc-leg"></div>
+  <div class="calc-fit" id="calc-fit"></div>
+  <div class="source">Estimación sin activaciones · Gemma 4: ficha del modelo (E2B 5,1 B; E4B 8 B) · 13 B y 70 B: modelos genéricos · bitsandbytes cuantiza solo las capas lineales</div>
+  <aside class="notes">
+    <p>Paso 0: solo inferencia en bf16, 2 bytes por parámetro: ~10,2 GB. Cabe en la L4 de Colab (24 GB).</p>
+    <p>→ Paso 1: ajuste completo con AdamW en precisión mixta. Por parámetro: 2 bytes de pesos, 2 de gradientes, 4 de copia maestra fp32 y 8 de los dos momentos de Adam = 16 bytes. ~82 GB: ni una A100 de 80 GB, y eso sin activaciones.</p>
+    <p>→ Paso 2: LoRA. La base queda congelada (sin gradientes ni optimizador); solo una fracción pequeña se entrena con 16 bytes.</p>
+    <p>→ Paso 3: QLoRA. Además, las capas lineales del base se guardan en NF4. Ojo: en Gemma 4 E2B solo 2,34 B de los 5,1 B parámetros están en capas lineales; los embeddings (incluidas las Per-Layer Embeddings) siguen en 16 bits. Por eso queda en ~7 GB y no en ~3 (diapositiva 11).</p>
+    <p>Probar en vivo: cambiar a 13 B o 70 B y ver qué GPU alcanza.</p>
+  </aside>
+</section>
+
+<!-- ============ 5 · FORMATOS ============ -->
+<section class="slide" id="s-fmt" data-num="5" data-steps="2" data-title="Formatos numéricos">
+  <h1 class="t">Menos bits: menos rango o menos precisión</h1>
+  <p class="lead" style="max-width:1100px">Escribe un número y mira cómo lo guarda cada formato.</p>
+  <div class="fin"><input class="num" id="fmt-x" type="text" value="0,1" aria-label="Número"><div class="seg-btns" id="fmt-pre"></div></div>
+  <div class="ftab" id="fmt-tab"></div>
+  <div class="fleg"><span><i style="background:var(--err)"></i>signo</span><span><i style="background:var(--bits)"></i>exponente (rango)</span><span><i style="background:var(--base)"></i>mantisa (precisión)</span><span><i style="background:var(--lora)"></i>entero</span></div>
+  <div class="source">Gemma 4 E2B: 5,1 B parámetros × bytes por parámetro (cuenta ingenua, solo pesos)</div>
+  <aside class="notes">
+    <p>Paso 0: fp32, 32 bits. Es la referencia.</p>
+    <p>→ Paso 1: bf16 conserva los 8 bits de exponente de fp32 (mismo rango) y recorta la mantisa a 7 bits: menos precisión. fp16 hace lo contrario: más mantisa, pero solo 5 bits de exponente, así que no pasa de 65 504. Probar 70000: en fp16 se vuelve infinito; en bf16 no. Por eso se entrena en bf16.</p>
+    <p>→ Paso 2: INT8 e INT4 no tienen exponente: son enteros. Para guardar un peso como 0,1 hace falta una escala. Eso es la siguiente diapositiva.</p>
+  </aside>
+</section>
+
+<!-- ============ 6 · ESCALAR Y REDONDEAR ============ -->
+<section class="slide" id="s-scale" data-num="6" data-steps="3" data-title="Cuantizar = escalar y redondear">
+  <h1 class="t">Cuantizar es escalar y redondear</h1>
+  <p class="lead" style="max-width:1300px">Ocho pesos en bf16 pasan a enteros. La escala sale del valor absoluto más grande: <span class="mono">absmax</span>.</p>
+  <div class="side"><span class="k">Enteros de</span><div class="seg-btns" id="sc-b"></div></div>
+  <div class="sgrid" id="sc-grid"></div>
+  <div class="scale-note" id="sc-note"></div>
+  <div class="sformula" data-step="3"><span class="q">q</span> = round(x · <span class="mono" id="sc-Q1">127</span> / absmax) &nbsp;·&nbsp; x̂ = <span class="q">q</span> · absmax / <span class="mono" id="sc-Q2">127</span></div>
+  <aside class="notes">
+    <p>Paso 0: ocho pesos cualquiera.</p>
+    <p>→ Paso 1: el más grande en valor absoluto (1,31) fija la escala: con INT8, 127 / 1,31.</p>
+    <p>→ Paso 2: multiplicar y redondear. Se guardan ocho enteros de 8 bits y un solo número, absmax.</p>
+    <p>→ Paso 3: para usar el peso se des-cuantiza: q · absmax / 127. La diferencia con el original es el error.</p>
+    <p>Cambiar a INT4: solo 15 niveles (−7…7). El error crece mucho. Pregunta: ¿qué pasa si uno de los pesos fuera enorme? → siguiente diapositiva.</p>
+  </aside>
+</section>
+
+<!-- ============ 7 · SNAPPING ============ -->
+<section class="slide" id="s-snap" data-num="7" data-steps="3" data-title="Cada peso se pega a un nivel">
+  <h1 class="t">Cuantizar: cada peso se «pega» al nivel más cercano</h1>
+  <p class="lead">Un bloque de 64 pesos se divide por su máximo absoluto (<span class="mono">absmax</span>) y queda en [−1, 1]. Luego cada peso se reemplaza por el índice del nivel más cercano.</p>
+  <div class="plot"><svg id="snap-svg" viewBox="0 0 1240 600" width="1240" height="600"></svg></div>
+  <div class="side">
+    <div>
+      <span class="k">Formato</span>
+      <div class="seg-btns" id="snap-btns" style="margin-top:14px"></div>
+    </div>
+    <div class="metric"><span class="k">Niveles posibles</span><span class="v" id="snap-lv">—</span></div>
+    <div class="metric"><span class="k">Bits por peso</span><span class="v" id="snap-bits" style="color:var(--bits)">16</span><span class="u" id="snap-bits-n"></span></div>
+    <div class="metric"><span class="k">Error relativo</span><span class="v" id="snap-err" style="color:var(--err)">0</span><span class="u">%</span>
+      <div class="mono" style="font-size:15px;color:var(--faint);margin-top:12px;line-height:1.5" id="snap-err-n">medido en 4 096 pesos, bloques de 64</div></div>
+    <div class="legend"><span style="--c:var(--base)">peso</span><span class="ln" style="--c:var(--bits)">nivel</span><span class="ln" style="--c:var(--err)">error</span></div>
+  </div>
+  <div class="snap-cap" id="snap-cap"></div>
+  <div class="source">Algoritmo: absmax por bloques, como bitsandbytes · niveles NF4: Dettmers et al. (QLoRA, 2023) · pesos simulados</div>
+  <aside class="notes">
+    <p>Paso 0: 64 pesos de un bloque (simulados con la forma típica de los pesos de una red), ya divididos por su absmax. Siempre hay uno que toca ±1: el que define la escala.</p>
+    <p>→ Paso 1: INT4 tiene 15 niveles equiespaciados (−7…7)/7. Fíjense en que casi todos los pesos están cerca de 0, donde hay pocos niveles.</p>
+    <p>→ Paso 2: cada peso salta al nivel más cercano. Las barras coral son el error.</p>
+    <p>→ Paso 3: NF4 mueve los niveles a los cuantiles de una normal: más niveles donde hay más pesos. Mismos 4 bits, menos error.</p>
+    <p>Después: probar INT8 (error casi nulo) e INT2 (3 niveles: destrucción). Bits por peso incluye la constante absmax: 32 bits / 64 pesos = +0,5.</p>
+  </aside>
+</section>
+
+<!-- ============ 8 · BLOQUES ============ -->
+<section class="slide" id="s-block" data-num="8" data-steps="2" data-title="Por bloques">
+  <h1 class="t">Un outlier arruina la escala de todos</h1>
+  <p class="lead" style="max-width:1250px">Con una sola escala, un peso enorme empuja a los demás contra el cero. Con una escala por bloque, el daño se queda en su bloque.</p>
+  <svg id="block-svg" viewBox="0 0 1240 620"></svg>
+  <div class="side">
+    <div><span class="k">Tamaño del outlier</span>
+      <div style="display:flex;align-items:center;gap:20px;margin-top:16px"><input type="range" id="bl-o" min="1" max="20" step="1" value="1"><span class="mono" id="bl-ov" style="font-size:36px;min-width:80px;color:var(--err)">×1</span></div></div>
+    <div class="metric"><span class="k">Error · una escala</span><span class="v" id="bl-e1">—</span><span class="u">%</span></div>
+    <div class="metric g2b" data-step="2"><span class="k">Error · escala por bloque</span><span class="v" id="bl-e2" style="color:var(--ok)">—</span><span class="u">%</span></div>
+    <div class="mono" style="font-size:16px;color:var(--faint);line-height:1.5">INT4 · 64 pesos · bloques de 16 · error sin contar el outlier</div>
+  </div>
+  <div class="source">bitsandbytes usa bloques de 64 pesos en 4 bits (aquí 16, para que se vean)</div>
+  <aside class="notes">
+    <p>Paso 0: 64 pesos normales, una sola escala para todos. INT4 los representa razonablemente.</p>
+    <p>→ Paso 1: un peso se vuelve 12 veces más grande que el resto. La escala la fija él: los demás quedan casi todos en cero. Mirar el error.</p>
+    <p>→ Paso 2: una escala por bloque. Solo su bloque sufre; los otros tres siguen bien. Esto es lo que hace bitsandbytes (bloques de 64) y por eso cada bloque guarda su absmax.</p>
+    <p>Mover el deslizador en vivo. Contexto: los LLM tienen outliers reales en ciertas dimensiones; LLM.int8() los separa y los calcula en 16 bits.</p>
+  </aside>
+</section>
+
+<!-- ============ 9 · NF4 ============ -->
+<section class="slide" id="s-nf4" data-num="9" data-steps="2" data-title="NF4">
+  <h1 class="t">NF4: niveles donde están los pesos</h1>
+  <p class="lead" style="max-width:1300px">Los pesos de una red, divididos por el absmax de su bloque, se parecen a una normal. NF4 pone sus 16 niveles en los cuantiles de esa normal.</p>
+  <svg id="nf4-svg" viewBox="0 0 1160 560"></svg>
+  <div class="side">
+    <div class="seg-btns" id="nf4-m"></div>
+    <div><span class="k">¿Cuánto se usa cada nivel?</span><div class="occ" id="nf4-occ" style="margin-top:14px"><div class="ideal" id="nf4-ideal"></div></div>
+      <div class="mono" style="font-size:15px;color:var(--faint);margin-top:8px">la línea es el uso parejo ideal</div></div>
+    <div class="metric"><span class="k">Entropía de los niveles</span><span class="v" id="nf4-h">—</span><span class="u">de 4 bits</span></div>
+    <div class="metric"><span class="k">Error relativo</span><span class="v" id="nf4-e" style="color:var(--err)">—</span><span class="u">%</span></div>
+  </div>
+  <div class="source" id="nf4-src"></div>
+  <aside class="notes">
+    <p>Paso 0: histograma de pesos normalizados por bloque (simulados con la forma típica de una red), con la normal encima. Los picos en ±1 son el peso que define cada bloque.</p>
+    <p>→ Paso 1: INT4 reparte 15 niveles a la misma distancia. Los de los extremos casi no se usan: bits desperdiciados.</p>
+    <p>→ Paso 2: NF4 pone los niveles en los cuantiles: más juntos cerca de 0. Cada nivel se usa con frecuencia parecida (la entropía se acerca a 4 bits) y el error baja con los mismos bits.</p>
+    <p>Detalle: NF4 es asimétrico para tener un cero exacto (7 niveles negativos, 8 positivos).</p>
+  </aside>
+</section>
+
+<!-- ============ 10 · DOUBLE QUANT ============ -->
+<section class="slide" id="s-dq" data-num="10" data-steps="2" data-title="Double quantization">
+  <h1 class="t">Double quantization: cuantizar también las escalas</h1>
+  <p class="lead" style="max-width:1300px">Cada bloque de 64 pesos guarda su absmax en 32 bits: medio bit extra por peso. QLoRA cuantiza esas constantes a 8 bits.</p>
+  <div class="dqrow" style="top:340px"><div class="nm">Un bloque NF4<small>64 índices de 4 bits + absmax en fp32</small></div>
+    <div class="cells"><div class="c64" id="dq-c1"></div><div class="amx" style="width:120px">32 bits</div><span class="dqv">4,5 <small>bits por peso</small></span></div></div>
+  <div class="dqrow" style="top:520px" data-step="1"><div class="nm">Con double quantization<small>absmax en 8 bits + una constante fp32 cada 256 bloques</small></div>
+    <div class="cells"><div class="c64" id="dq-c2"></div><div class="amx" style="width:30px">8</div><div class="grp" title="1/256 de una constante fp32"></div><span class="dqv">4,127 <small>bits por peso</small></span></div></div>
+  <div class="dqsave" data-step="2">
+    <div><b>0,373 bits</b>menos por peso: 4 + 8/64 + 32/(64·256)</div>
+    <div><b>≈ 109 MB</b>menos en Gemma 4 E2B (2,34 B pesos en capas lineales)</div>
+    <div><b>≈ 3 GB</b>menos en un modelo de 65 B, según el paper de QLoRA</div>
+  </div>
+  <div class="source">Dettmers et al., «QLoRA» (2023): 0,373 bits por parámetro, ≈ 3 GB en 65 B · bloques de 64 y de 256 como en bitsandbytes</div>
+  <aside class="notes">
+    <p>Paso 0: un bloque NF4 son 64 × 4 = 256 bits de índices más 32 bits de absmax: 288 / 64 = 4,5 bits por peso.</p>
+    <p>→ Paso 1: las absmax se cuantizan a 8 bits en grupos de 256 bloques, y cada grupo guarda una constante fp32: 4 + 8/64 + 32/16 384 ≈ 4,127.</p>
+    <p>→ Paso 2: el ahorro es pequeño por peso pero se multiplica: unos 109 MB en las capas lineales de Gemma 4 E2B, y unos 3 GB en un modelo de 65 B (cifra del paper de QLoRA). Es la configuración del paper de triaje: NF4 + doble cuantización, cómputo en bf16.</p>
+  </aside>
+</section>
+
+<!-- ============ 11 · BENCHMARK ============ -->
+<section class="slide" id="s-bench" data-num="11" data-steps="3" data-title="¿Cuánto ocupa y cuánto se pierde?">
+  <h1 class="t">¿Cuánto ocupa y cuánto se pierde?</h1>
+  <p class="lead" style="max-width:1450px">Estimación para Gemma 4 E2B y lo que reportan los autores de QLoRA y de LLM.int8().</p>
+  <div class="bgrid">
+    <div class="bp"><p class="panel-t">Memoria de Gemma 4 E2B</p><p class="panel-s">GB estimados · la marca negra es la cuenta ingenua (5,1 B × bits)</p><div id="bench-mem"></div>
+      <div class="legend2"><span style="display:inline-flex;align-items:center;gap:8px"><i style="display:inline-block;width:14px;height:14px;border-radius:3px;background:var(--bits)"></i>capas lineales (2,34 B)</span><span style="display:inline-flex;align-items:center;gap:8px"><i style="display:inline-block;width:14px;height:14px;border-radius:3px;background:var(--err)"></i>embeddings y resto, en 16 bits (2,76 B)</span></div></div>
+    <div class="bp" data-step="1"><p class="panel-t">¿Por qué no baja a la cuarta parte?</p><p class="panel-s">bitsandbytes solo cuantiza las capas lineales</p>
+      <div class="strip" style="margin-top:4px">
+        <div><b>2,34 B</b>en capas lineales: decoder 1,88 · audio 0,31 · visión 0,15</div>
+        <div><b style="color:var(--err)">2,76 B</b>embeddings, incluidas las Per-Layer Embeddings</div>
+      </div>
+      <p class="panel-s" style="margin-top:20px">Otros formatos sí cuantizan los embeddings: los GGUF publicados de E2B pesan <b style="color:var(--ink)">10,2 GB</b> en BF16, <b style="color:var(--ink)">5,0 GB</b> en Q8_0 y <b style="color:var(--ink)">3,3 GB</b> en Q4_0.</p></div>
+    <div class="bp" data-step="2"><p class="panel-t">¿Cuánto se pierde?</p><p class="panel-s">paper de QLoRA · perplejidad media por tipo de dato de 4 bits (menos es mejor)</p><div class="hbars" id="bench-ppl"></div>
+      <p class="panel-s" style="margin-top:12px">MMLU medio tras ajustar LLaMA 7B–65B: bf16 <b style="color:var(--ink)">53,0</b> · FP4 <b style="color:var(--ink)">52,2</b> · NF4 + DQ <b style="color:var(--bits)">53,1</b></p></div>
+    <div class="bp" data-step="3"><p class="panel-t">¿Y la velocidad?</p><p class="panel-s">blog de Hugging Face sobre LLM.int8()</p>
+      <div class="strip" style="margin-top:4px">
+        <div><b style="color:var(--err)">15–23 %</b>más lento que fp16 en BLOOM-176B</div>
+        <div><b style="color:var(--err)">más aún</b>en modelos pequeños (T5-3B, T5-11B)</div>
+      </div>
+      <p class="panel-s" style="margin-top:20px">Hay que des-cuantizar en cada multiplicación: cuantizar ahorra memoria, no necesariamente tiempo.</p></div>
+  </div>
+  <div class="source">Estimación: ficha de Gemma 4 (5,1 B) y estructura de un adaptador r = 8 del proyecto (2,34 B en capas lineales) · Dettmers et al. (2023), tablas 2 y 4 · Hugging Face (2022), blog LLM.int8() · tamaños GGUF en Hugging Face</div>
+  <aside class="notes">
+    <p>Paso 0: memoria estimada. bf16 ≈ 10,2 GB; INT8 ≈ 7,9 GB; NF4 + DQ ≈ 6,7 GB. La marca negra es la cuenta ingenua (5,1 B × bits): 2,6 GB en 4 bits. No coincide.</p>
+    <p>→ Paso 1: por qué. bitsandbytes solo cuantiza capas lineales, y en Gemma 4 E2B son 2,34 B de los 5,1 B. Los otros 2,76 B son embeddings, sobre todo las Per-Layer Embeddings, y se quedan en 16 bits. Otros formatos (GGUF de llama.cpp) sí cuantizan los embeddings: por eso hay archivos de 3,3 GB.</p>
+    <p>→ Paso 2: calidad, según el paper de QLoRA. Con 4 bits, el tipo de dato importa: NF4 + DQ tiene la menor perplejidad (27,41 frente a 34,34 de Int4). Y al ajustar con QLoRA, el MMLU medio es igual al de bf16 (53,1 frente a 53,0).</p>
+    <p>→ Paso 3: velocidad. LLM.int8() fue 15–23 % más lento que fp16 en BLOOM-176B, y más en modelos pequeños. Cuantizar ahorra memoria, no necesariamente tiempo.</p>
+  </aside>
+</section>
+
+<!-- ============ 12 · 16 BYTES ============ -->
+<section class="slide" id="s-full" data-num="12" data-steps="4" data-title="Full fine-tuning: 16 bytes por parámetro">
+  <h1 class="t">Ajuste completo: 16 bytes por cada parámetro</h1>
+  <p class="lead" style="max-width:1400px">Entrenar todos los pesos con AdamW en precisión mixta exige guardar, por cada parámetro, mucho más que el peso.</p>
+  <div class="bytes" id="full-bytes"></div>
+  <div class="blabs" id="full-labs"></div>
+  <div class="tot" id="full-tot"></div>
+  <div class="scale-bar" style="top:680px" data-step="3" id="full-bar1"><div class="f" style="background:var(--err)"></div><div class="lab">ajuste completo</div><div class="lab2" id="full-gb1"></div><div class="l4"><span>L4 · 24 GB</span></div></div>
+  <div class="scale-bar" style="top:790px" data-step="4" id="full-bar2"><div class="f" style="background:var(--lora)"></div><div class="lab">QLoRA</div><div class="lab2" id="full-gb2"></div><div class="l4"><span></span></div></div>
+  <div class="source" id="full-src">Estimación sin activaciones · QLoRA: capas lineales en NF4 + DQ, embeddings en 16 bits y 19 M parámetros de LoRA a 16 bytes</div>
+  <aside class="notes">
+    <p>Paso 0: un parámetro. Paso 1: el peso en bf16 (2 bytes) y su gradiente (2 bytes).</p>
+    <p>→ Paso 2: AdamW guarda una copia maestra en fp32 (4) y dos momentos, m y v (4 + 4). Total: 16 bytes.</p>
+    <p>→ Paso 3: × 5,1 B parámetros ≈ 82 GB, más de tres veces la L4 de Colab. Y faltan las activaciones.</p>
+    <p>→ Paso 4: con QLoRA la base congelada no tiene gradientes ni optimizador y sus capas lineales se guardan en NF4; solo los ~19 M parámetros del adaptador pagan los 16 bytes. Estimación: unos 7 GB.</p>
+  </aside>
+</section>
+
+<!-- ============ 13 · MORPH LoRA ============ -->
+<section class="slide" id="s-morph" data-num="13" data-steps="3" data-title="La idea de LoRA">
+  <h1 class="t">LoRA: el cambio cabe en dos matrices delgadas</h1>
+  <p class="lead">No se toca <span class="mono" style="color:var(--base)">W</span>. Se entrena una corrección de bajo rango <span class="mono" style="color:var(--lora)">ΔW = B·A</span>, con <span class="mono">r</span> mucho menor que la dimensión de la capa.</p>
+  <svg id="morph-svg" viewBox="0 0 1180 640"></svg>
+  <div class="side">
+    <div>
+      <span class="k">Rango r</span>
+      <div style="display:flex;align-items:center;gap:20px;margin-top:16px">
+        <input type="range" id="m-r" min="1" max="64" step="1" value="8">
+        <span class="mono" id="m-rv" style="font-size:40px;min-width:70px;color:var(--lora)">8</span>
+      </div>
+    </div>
+    <div>
+      <span class="k">Dimensión de la capa d</span>
+      <div class="seg-btns" id="m-d" style="margin-top:14px"></div>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="k">Ajuste completo · d²</span><span class="mono" id="m-full" style="font-size:26px">—</span></div>
+      <div class="cmp-bar" style="background:var(--base);width:100%;margin:12px 0 22px"></div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="k">LoRA · r·(d+d)</span><span class="mono" id="m-lora" style="font-size:26px;color:var(--lora)">—</span></div>
+      <div class="cmp-bar" id="m-bar" style="background:var(--lora);width:1%;margin-top:12px"></div>
+      <div class="mono" style="margin-top:18px;font-size:22px;color:var(--mut)">se entrena el <b id="m-pct" style="color:var(--ink);font-weight:500">—</b> de la matriz</div>
+    </div>
+    <div class="card ltv-card"><span class="k" style="display:block;margin-bottom:10px">Configuración del paper</span><b>r = 8 · α = 16</b> · dropout 0,05<br>todas las capas lineales<br>base <b>NF4</b> + doble cuantización</div>
+  </div>
+  <div class="formula" data-step="3"><span class="w">W′</span> = <span class="w">W</span> + <span class="s">(α / r)</span> · <span class="ab">B · A</span></div>
+  <div class="source">Hu et al., LoRA (2021) · hiperparámetros: paper de triaje, versión corta, apéndice</div>
+  <aside class="notes">
+    <p>Paso 0: W es la matriz de una capa (por ejemplo q_proj), congelada. En QLoRA además está en NF4.</p>
+    <p>→ Paso 1: aparecen A (r × d) y B (d × r). Solo esto se entrena. B se inicializa en ceros: al empezar, ΔW = 0 y el modelo es exactamente el base.</p>
+    <p>→ Paso 2: su producto es una matriz d × d completa, pero de rango r: miren las franjas, no es ruido libre.</p>
+    <p>→ Paso 3: se suma a W con escala α/r. En inferencia se puede fusionar (merge) o dejar aparte para intercambiar adaptadores.</p>
+    <p>Slider: con d = 2048 y r = 8 se entrena ~0,8 % de cada matriz. Subir r a 64 sigue siendo &lt; 7 %.</p>
+  </aside>
+</section>
+
+<!-- ============ 14 · CAPAS ============ -->
+<section class="slide" id="s-layers" data-num="14" data-steps="2" data-title="¿Qué matrices adapta LoRA?">
+  <h1 class="t">¿Qué matrices adapta LoRA?</h1>
+  <p class="lead" style="max-width:1400px">Una capa del decoder tiene atención y MLP. «Todas las capas lineales» pone un par A, B junto a cada matriz.</p>
+  <div class="blk"><div class="dec"><span class="k">Una capa del decoder · se repite 35 veces en Gemma 4 E2B</span>
+    <div class="mods">
+      <div class="mgrp"><h4>Atención</h4><div class="mrow"><span class="mod lin">q_proj</span><span class="mod lin">k_proj<small>15 de 35 capas</small></span><span class="mod lin">v_proj<small>15 de 35 capas</small></span><span class="mod lin">o_proj</span></div></div>
+      <div class="mgrp"><h4>MLP</h4><div class="mrow"><span class="mod lin">gate_proj</span><span class="mod lin">up_proj</span><span class="mod lin">down_proj</span></div></div>
+      <div class="mgrp"><h4>Propias de Gemma 4</h4><div class="mrow"><span class="mod lin">per_layer_input_gate</span><span class="mod lin">per_layer_projection</span></div></div>
+      <div class="mgrp"><h4>Fuera de LoRA</h4><div class="mrow"><span class="mod no">RMSNorm</span><span class="mod no">embeddings y PLE</span><span class="mod no">lm_head</span></div></div>
+    </div></div></div>
+  <div class="side">
+    <div class="metric" data-step="2"><span class="k">Matrices con adaptador</span><span class="v">525</span>
+      <div class="mono" style="font-size:15px;color:var(--faint);margin-top:8px">276 en el decoder · 249 en las torres de audio y visión</div></div>
+    <div class="metric" data-step="2"><span class="k">Parámetros entrenables</span><span class="v" id="ly-p" style="color:var(--lora)">—</span><span class="u" id="ly-pu"></span></div>
+    <div class="metric" data-step="2"><span class="k">Archivo del adaptador</span><span class="v" id="ly-mb">—</span><span class="u" id="ly-mbu">MB</span></div>
+    <div data-step="2"><span class="k">Si cambiáramos r</span><div class="seg-btns" id="ly-r" style="margin-top:12px"></div></div>
+  </div>
+  <div class="source">Estructura de un adaptador r = 8 en todas las capas lineales de Gemma 4 E2B (archivos del proyecto) · 35 capas: ficha del modelo</div>
+  <aside class="notes">
+    <p>Paso 0: una capa del decoder. Paso 1: con target_modules = all-linear, cada matriz de atención y de MLP recibe su propio A y B. Gemma 4 tiene además proyecciones propias de las Per-Layer Embeddings, y all-linear también las toma. Detalle curioso: k_proj y v_proj existen solo en 15 de las 35 capas, porque las últimas capas reutilizan la caché de keys y values.</p>
+    <p>→ Paso 2: los números de un adaptador r = 8. Son 525 matrices: 276 del decoder y 249 de las torres de audio y visión, que all-linear también incluye. En total, unos 19 M parámetros: el 0,37 % del modelo. Probar los botones de r: los parámetros crecen en línea recta con r.</p>
+  </aside>
+</section>
+
+<!-- ============ 15 · HIPERPARÁMETROS ============ -->
+<section class="slide" id="s-hyper" data-num="15" data-steps="3" data-title="Hiperparámetros del paper">
+  <h1 class="t">La receta del paper, campo por campo</h1>
+  <p class="lead" style="max-width:1100px">La misma configuración para los tres adaptadores; QA probó cuatro variantes.</p>
+  <div class="ht" id="hy-t"></div>
+  <div class="hexp card" id="hy-x"></div>
+  <div class="source">Fuente: paper de triaje, versión corta (15-nov-2026), apéndice de hiperparámetros</div>
+  <aside class="notes">
+    <p>Ir fila por fila (o hacer clic en cualquiera). Paso 0: modelo base en NF4 con doble cuantización, cómputo en bf16.</p>
+    <p>→ Paso 1: r = 8, α = 16: la corrección se escala por α/r = 2. Dropout 0,05 en la entrada del adaptador.</p>
+    <p>→ Paso 2: AdamW paginado en 8 bits, lote efectivo 16, tasa constante 2e-4.</p>
+    <p>→ Paso 3: lo que cambia por tarea: épocas, longitud de secuencia (depende del prompt), semilla, sobremuestreo en CLF.</p>
+  </aside>
+</section>
+
+<!-- ============ 16 · SVD ============ -->
+<section class="slide" id="s-svd" data-num="16" data-steps="2" data-title="¿Por qué funciona?">
+  <h1 class="t">¿Por qué basta un rango tan bajo?</h1>
+  <p class="lead" style="max-width:1300px">Los valores singulares dicen cuántas direcciones usa una matriz. Una matriz de pesos usa casi todas; la corrección del adaptador, solo r.</p>
+  <svg id="svd-svg" viewBox="0 0 1160 580"></svg>
+  <div class="side">
+    <div data-step="2"><span class="k">Paper de LoRA · GPT-3 175B · adaptando W<sub>q</sub> y W<sub>v</sub></span>
+      <div class="rtab" id="sv-tab"></div></div>
+    <div class="metric" data-step="2"><span class="k">ΔW amplifica lo que W no enfatiza</span><span class="v" style="color:var(--lora)">21,5×</span><div class="mono" style="font-size:17px;color:var(--mut);margin-top:10px">con r = 4 · solo ≈ 2× con r = 64</div></div>
+  </div>
+  <div class="source">Curvas ilustrativas · Hu et al. (2022), LoRA: tabla 6 y sección 7.3</div>
+  <aside class="notes">
+    <p>Paso 0: la curva gris ilustra el espectro de una matriz de pesos: decae despacio, usa casi todas sus direcciones. No se puede comprimir a rango 8 sin perder mucho.</p>
+    <p>→ Paso 1: la curva azul es una corrección LoRA: exactamente r valores distintos de cero y luego nada.</p>
+    <p>→ Paso 2: la evidencia del paper original. Adaptando W<sub>q</sub> y W<sub>v</sub> de GPT-3 175B, r = 1 ya da 73,4 en WikiSQL y 91,3 en MultiNLI; r = 64 no mejora (73,5 y 91,4). Los autores dicen que un rango de uno basta para esas dos matrices.</p>
+    <p>Y sobre qué aprende ΔW: no repite las direcciones principales de W, sino que amplifica direcciones que W tiene pero no enfatiza; el factor es de 21,5 con r = 4 y solo de ~2 con r = 64. La hipótesis de LoRA no es que el modelo sea de bajo rango, sino que el CAMBIO para una tarea lo es.</p>
+  </aside>
+</section>
+
+<!-- ============ 17 · QLoRA ============ -->
+<section class="slide" id="s-qlora" data-num="17" data-steps="3" data-title="QLoRA">
+  <h1 class="t">QLoRA: base en 4 bits, adaptador en bf16</h1>
+  <p class="lead" style="max-width:1300px">La base se guarda en NF4 y se des-cuantiza al vuelo para cada multiplicación. Los gradientes solo llegan a A y B.</p>
+  <svg id="ql-svg" viewBox="0 0 1180 560"></svg>
+  <div class="side">
+    <div data-step="3"><span class="k">Memoria de entrenamiento (sin activaciones)</span><div class="hbars" id="ql-mem" style="margin-top:14px"></div></div>
+    <div class="mono" data-step="3" style="font-size:15px;color:var(--faint);line-height:1.5" id="ql-note"></div>
+  </div>
+  <div class="source">Dettmers et al., QLoRA (2023) · configuración del paper de triaje: NF4 + doble cuantización, cómputo bf16, AdamW paginado 8 bits</div>
+  <aside class="notes">
+    <p>Paso 0 · forward por la base: W está en NF4; se des-cuantiza a bf16 justo para multiplicar y se descarta.</p>
+    <p>→ Paso 1 · forward por el adaptador: x pasa por A y B (bf16) y se suma con escala α/r.</p>
+    <p>→ Paso 2 · backward: el gradiente atraviesa la base (hace falta para llegar a capas anteriores) pero no se guarda para W; solo A y B se actualizan, con AdamW paginado en 8 bits.</p>
+    <p>→ Paso 3 · el costo, estimado para Gemma 4 E2B sin activaciones: ajuste completo ≈ 82 GB, LoRA sobre bf16 ≈ 10,5 GB, QLoRA ≈ 7 GB. En el paper de QLoRA: un modelo de 65 B pasa de más de 780 GB a menos de 48 GB.</p>
+  </aside>
+</section>
+
+<!-- ============ 18 · SERVIR ============ -->
+<section class="slide" id="s-serve" data-num="18" data-steps="2" data-title="Servir">
+  <h1 class="t">Servir: fusionar o encender y apagar</h1>
+  <p class="lead" style="max-width:1300px">Después de entrenar hay dos caminos. En el triaje conviene el segundo: una sola copia del base para las tres decisiones.</p>
+  <div class="opts">
+    <div class="opt card"><span class="k">Opción A</span><h3>Fusionar: W′ = W + (α/r)·B·A</h3><p class="pro">Sin costo extra al inferir.</p><p class="con">Una copia completa del modelo por tarea; con la base en 4 bits primero hay que des-cuantizarla.</p></div>
+    <div class="opt card" style="border-color:var(--lora)"><span class="k">Opción B</span><h3>Dejar el adaptador aparte</h3><p class="pro">Un solo base en memoria; cada tarea enciende su adaptador o usa el base solo.</p><p class="con">Una multiplicación extra (pequeña) por capa adaptada.</p></div>
+  </div>
+  <pre class="code" data-step="1"><span class="k2">from</span> peft <span class="k2">import</span> PeftModel
+modelo = PeftModel.from_pretrained(base, <span class="s">"adaptador-cw"</span>)   <span class="c"># encender</span>
+salida_cw = modelo.generate(**entrada)
+<span class="k2">with</span> modelo.disable_adapter():                          <span class="c"># apagar</span>
+    salida_base = modelo.generate(**entrada)</pre>
+  <div class="nums" data-step="2" id="sv-nums"></div>
+  <div class="source" id="serve-src">PEFT: PeftModel y disable_adapter · estimación en bf16 (5,1 B × 2 bytes; adaptador r = 8 ≈ 19 M parámetros) · Hu et al. (2022), secciones 4.1 y 4.2</div>
+  <aside class="notes">
+    <p>Paso 0: las dos opciones. Fusionar es lo más simple si hay una sola tarea; con varias, cada fusión es un modelo completo.</p>
+    <p>→ Paso 1: en código, encender y apagar es una línea. disable_adapter() devuelve exactamente el modelo base.</p>
+    <p>→ Paso 2: la cuenta para el triaje. Fusionar CW y CLF y usar el base para QA son tres copias del modelo: ~30,6 GB en bf16. Un base con dos adaptadores: ~10,3 GB. El paper de LoRA agrega dos datos: fusionado no añade latencia, y el checkpoint de GPT-3 175B pasa de 350 GB a 35 MB.</p>
+  </aside>
+</section>
+
+<!-- ============ 19 · BASE + ADAPTADOR ============ -->
+<section class="slide" id="s-swap" data-num="19" data-steps="4" data-title="Un base; el adaptador se enciende por tarea">
+  <h1 class="t">Un modelo base; el adaptador se enciende por tarea</h1>
+  <p class="lead" style="max-width:1300px">Las tres decisiones del triaje usan la misma copia de Gemma 4 E2B. Salidas guardadas del paper: base y adaptador con el mismo prompt.</p>
+  <div class="claim card">
+    <span class="k" id="sw-k">Afirmación · AVeriTeC</span>
+    <p class="ctext" id="sw-claim"></p>
+    <div class="meta2" id="sw-meta"></div>
+    <div class="hq" id="sw-hq"></div>
+  </div>
+  <div class="rig" id="sw-rig">
+    <div class="socket"></div>
+    <div class="base-blk" id="sw-base"><h3>Gemma 4 E2B-it</h3><p>base congelada en NF4 · una sola copia en GPU</p></div>
+  </div>
+  <div class="out">
+    <div class="orow card" data-step="1"><span class="k">CW · ¿merece verificarse?</span>
+      <div class="line"><span class="who">Base</span><code>{"check_worthy": false}</code><span class="mk bad">falla</span></div>
+      <div class="line"><span class="who lo">Adaptador</span><code>{"check_worthy": true}</code><span class="mk ok">acierta</span></div>
+    </div>
+    <div class="orow card" data-step="2"><span class="k">CLF · ¿de qué tipo es?</span>
+      <div class="line"><span class="who">Base</span><code>Event/Property Claim</code><span class="mk ok">acierta</span></div>
+      <div class="line"><span class="who lo">Adaptador</span><code>Event/Property Claim</code><span class="mk ok">acierta</span></div>
+    </div>
+    <div class="orow card" data-step="3"><span class="k">QA · ¿qué hay que averiguar?</span>
+      <div class="line" style="grid-template-columns:104px 1fr"><span class="who lo">Adaptador</span>
+        <ul class="qlist">
+          <li class="rep"><i>Extractive</i>What is the claim?<em>genérica</em></li>
+          <li class="rep"><i>Extractive</i>Did Sean Connery refuse to appear in an Apple commercial?<em>repetida</em></li>
+          <li class="rep"><i>Boolean</i>Did Sean Connery refuse to appear in an Apple commercial?<em>repetida</em></li>
+        </ul></div>
+      <div class="line" style="grid-template-columns:104px 1fr"><span class="who">Base</span><code style="font-family:var(--sans)">4 preguntas distintas, una de sí/no</code></div>
+    </div>
+  </div>
+  <div class="final card" data-step="4">
+    <div><b style="color:var(--lora)">CW</b>adaptador</div>
+    <div><b style="color:var(--lora)">CLF</b>adaptador</div>
+    <div><b>QA</b>base + prompt</div>
+  </div>
+  <div class="source">Fuente: paper de triaje, versión corta (15-nov-2026), tabla de ejemplos · afirmaciones de AVeriTeC (CC BY-NC 4.0)</div>
+  <aside class="notes">
+    <p>Idea: no hay tres modelos. Hay una copia de Gemma 4 E2B en NF4 y, por tarea, se acopla un adaptador o se deja el base solo.</p>
+    <p>→ Paso 1 · CW: afirmación de AVeriTeC (todas son verificables por construcción). El base dice false; con el adaptador, true. Mismo prompt: la diferencia es solo el entrenamiento.</p>
+    <p>→ Paso 2 · CLF: otra afirmación (la de Sean Connery). Aquí los dos aciertan Event/Property. El valor del adaptador en CLF no se ve en un ejemplo: en 491 afirmaciones el base deja 77 salidas ilegibles y el adaptador ninguna.</p>
+    <p>→ Paso 3 · QA: el adaptador (corrida 3) escribe «What is the claim?» y repite la misma pregunta dos veces. El base escribe cuatro preguntas distintas: quién escribió la carta, qué decía, si Connery se negó (sí/no) y el contexto del comercial. Las personas preguntaron dónde se publicó primero y qué tipo de sitio es Scoopertino (un sitio satírico).</p>
+    <p>→ Paso 4 · resultado del paper: CW y CLF se quedan con adaptador; QA se queda con el base y el prompt.</p>
+  </aside>
+</section>
+
+<!-- ============ 20 · AJUSTAR O INSTRUIR ============ -->
+<section class="slide" id="s-fit" data-num="20" data-steps="3" data-title="¿Ajustar o instruir?">
+  <h1 class="t">¿Ajustar o instruir? Depende de la tarea</h1>
+  <p class="lead">Mismo modelo base, mismo prompt: la única diferencia es el adaptador LoRA.</p>
+  <div class="tabs seg-btns" id="fit-tabs"></div>
+  <div class="panel" id="fit-cw">
+    <div class="chips" id="fit-cw-m"><span class="k">Métrica</span></div>
+    <div id="fit-cw-rows"></div>
+    <div class="axis"><span></span><div><span>0</span><span>0,5</span><span>1</span></div><span></span></div>
+    <div class="legend2"><span class="lb">base</span><span class="la">adaptador</span><span>10.130 afirmaciones de prueba · clase «verificable»</span></div>
+  </div>
+  <div class="panel hide" id="fit-clf">
+    <div class="k" style="margin-bottom:12px">F1 por tipo · 491 afirmaciones de desarrollo de AVeriTeC (entre paréntesis, cuántas)</div>
+    <div id="fit-clf-rows"></div>
+    <div class="axis"><span></span><div><span>0</span><span>0,5</span><span>1</span></div><span></span></div>
+    <div class="strip">
+      <div><b>0,520 → <span>0,588</span></b>F1 macro · IC95 [+0,022; +0,111]</div>
+      <div><b>0,356 → <span>0,609</span></b>coincidencia exacta</div>
+      <div><b>77 → <span>0</span></b>salidas ilegibles (de 491)</div>
+    </div>
+  </div>
+  <div class="panel hide" id="fit-qa">
+    <svg id="qa-svg" viewBox="0 0 1150 360" width="1150" height="360"></svg>
+    <div class="strip">
+      <div><b>0,605 · <span>0,610</span></b>F1 base · adaptador (IC incluye 0)</div>
+      <div><b>0,750 · <span>0,617</span></b>recall</div>
+      <div><b>0,526 · <span>0,648</span></b>precisión</div>
+      <div><b>3,93 · <span>2,73</span> · 2,78</b>preguntas por afirmación (personas)</div>
+    </div>
+  </div>
+  <div class="verdict card" id="fit-verdict"></div>
+  <div class="summary" data-step="3">
+    <div><b style="color:var(--lora)">Respuesta corta y cerrada</b> (CW, CLF) → ajustar</div>
+    <div><b>Respuesta abierta</b> (QA) → basta con instruir al modelo base</div>
+    <div><b style="color:var(--err)">En la práctica</b>: probar CW en cada fuente nueva; ordenar, no descartar</div>
+  </div>
+  <div class="source" id="fit-src"></div>
+  <aside class="notes">
+    <p>Paso 0 · CW, 10.130 afirmaciones de prueba. Con el mismo prompt, el F1 de la clase verificable pasa de 0,679 a 0,806. No es un cambio de umbral: bajan los dos errores, 696 perdidas menos (1.203 frente a 1.899) y 112 falsas alarmas menos (317 frente a 429).</p>
+    <p>Cambiar a «Recall» y mirar las filas: gana mucho en CheckThat (0,368 → 0,614) y AVeriTeC (0,686 → 0,931); en MultiCW el recall baja (0,552 → 0,469) por las 178 positivas generadas; en tuits de COVID-19, que no aparecen en el entrenamiento, cae de 0,506 a 0,195.</p>
+    <p>→ Paso 1 · CLF: el adaptador es más fiable que simplemente más acertado. Coincidencia exacta 0,356 → 0,609 y cero salidas ilegibles (el base: 77, 15,7 %). Mejora en evento, numérica y cita; en causal y postura casi no cambia, porque tiende a responder «evento o propiedad».</p>
+    <p>→ Paso 2 · QA: empata en F1 (0,610 frente a 0,605, el intervalo incluye el cero), pero solo el 56,7 % de sus preguntas son distintas y repite una pregunta en 237 de 360 afirmaciones. Criterio de aceptación: F1 por encima del base y al menos 90 % de preguntas distintas. Ninguna de las cuatro corridas entra en la zona verde.</p>
+    <p>→ Paso 3 · conclusión del paper: ajustar compensa cuando la respuesta es corta y cerrada; cuando es abierta, basta con instruir al modelo base.</p>
+  </aside>
+</section>
+
+<!-- ============ 21 · FALLAS ============ -->
+<section class="slide" id="s-fail" data-num="21" data-steps="3" data-title="Cuando el adaptador falla">
+  <h1 class="t">Cuando el adaptador falla</h1>
+  <p class="lead" style="max-width:1400px">Los promedios esconden dónde se equivoca. Dos casos del paper.</p>
+  <div class="colA">
+    <p class="panel-t">CW · por fuente</p><p class="panel-s">base → adaptador, clase «verificable»</p>
+    <div class="cmp hd"><span></span><span>recall</span><span>F1</span></div>
+    <div class="cmp"><span class="nm">Tuits de COVID-19<small>871 · ausentes del entrenamiento</small></span><span class="v">0,506 → <b class="dn">0,195</b></span><span class="v">0,572 → <b class="dn">0,308</b></span></div>
+    <div class="cmp" data-step="1"><span class="nm">MultiCW, todas<small>908 · incluye 178 positivas generadas</small></span><span class="v">0,552 → <b class="dn">0,469</b></span><span class="v">0,575 → <b class="up">0,635</b></span></div>
+    <div class="cmp" data-step="1"><span class="nm">MultiCW, escritas por personas<small>730</small></span><span class="v">0,545 → <b class="up">0,601</b></span><span class="v">0,524 → <b class="up">0,745</b></span></div>
+  </div>
+  <div class="colB" data-step="2">
+    <p class="panel-t">CLF · tipos escasos</p><p class="panel-s">base → adaptador, 491 afirmaciones de desarrollo</p>
+    <div class="cmp hd"><span></span><span>recibe «evento»</span><span>aciertos</span></div>
+    <div class="cmp"><span class="nm">Causal<small>54 afirmaciones</small></span><span class="v">66,7 % → <b class="dn">96,3 %</b></span><span class="v">29 → <b class="dn">19</b></span></div>
+    <div class="cmp"><span class="nm">Postura<small>29 afirmaciones</small></span><span class="v">65,5 % → <b class="dn">93,1 %</b></span><span class="v">13 → <b class="dn">5</b></span></div>
+    <div class="cmp"><span class="nm">F1 causal · postura<small>casi sin cambio</small></span><span class="v">0,382 → 0,384</span><span class="v">0,245 → 0,256</span></div>
+  </div>
+  <div class="lesson" data-step="3"><b>El adaptador hereda los límites de sus datos.</b> Usarlo con afirmaciones parecidas a las de su entrenamiento, probar CW en una muestra etiquetada de cada fuente nueva, y usar el triaje para ordenar, no para descartar.</div>
+  <div class="source">Fuente: paper de triaje, versión corta (15-nov-2026), secciones 4, 5 y discusión</div>
+  <aside class="notes">
+    <p>Paso 0: en tuits de COVID-19, que no aparecen en el entrenamiento, el adaptador de CW casi no marca nada: recall de 0,506 a 0,195.</p>
+    <p>→ Paso 1: MultiCW engaña al revés: el recall baja, pero por las 178 positivas generadas; en las 730 escritas por personas el adaptador mejora (F1 0,524 → 0,745). Mirar la composición del conjunto antes de concluir.</p>
+    <p>→ Paso 2: en CLF el adaptador se apoya en la clase frecuente: asigna «evento o propiedad» a casi todas las causales y de postura. Que eso sea error o lo que harían las personas solo se sabe con anotadores.</p>
+    <p>→ Paso 3: la recomendación práctica del paper.</p>
+  </aside>
+</section>
+
+<!-- ============ 22 · LO QUE EL F1 NO VE ============ -->
+<section class="slide" id="s-f1" data-num="22" data-steps="2" data-title="Lo que el F1 no ve">
+  <h1 class="t">Lo que el F1 no ve</h1>
+  <p class="lead" style="max-width:1450px">En generación de preguntas, el adaptador y el base empatan por similitud. Mirar cómo son las preguntas cambia la decisión.</p>
+  <div class="big">
+    <div class="bigc card"><span class="k">F1 · base</span><b style="color:var(--base)">0,605</b><span>escribe 3,93 preguntas por afirmación</span></div>
+    <div class="bigc card"><span class="k">F1 · adaptador</span><b style="color:var(--lora)">0,610</b><span>IC de la diferencia incluye el cero</span></div>
+    <div class="bigc card" data-step="1" style="border-color:var(--err)"><span class="k">F1 · repetir la afirmación dos veces</span><b style="color:var(--err)">0,590</b><span>sin preguntar nada: la similitud se puede engañar</span></div>
+  </div>
+  <div class="prof" data-step="2" id="f1-prof"></div>
+  <div class="source">Fuente: paper de triaje, versión corta (15-nov-2026), sección 6 · 360 afirmaciones reservadas de AVeriTeC · adaptador = corrida 3</div>
+  <aside class="notes">
+    <p>Paso 0: por similitud con las preguntas humanas, empate (0,610 frente a 0,605).</p>
+    <p>→ Paso 1: la trampa: devolver dos veces el texto de la afirmación como «preguntas» saca 0,590. La métrica sola no basta.</p>
+    <p>→ Paso 2: el perfil. El adaptador escribe casi tantas preguntas como las personas, pero solo el 56,7 % son distintas, el 10 % son genéricas («What is the claim?») y casi ninguna es de sí o no. Criterio de aceptación: al menos 90 % distintas. No se adopta.</p>
+  </aside>
+</section>
+
+<!-- ============ 23 · CIERRE ============ -->
+<section class="slide" id="s-end" data-num="23" data-steps="2" data-title="Cierre">
+  <h1 class="t">¿Ajustar o instruir?</h1>
+  <p class="lead">La respuesta del paper depende del tipo de salida.</p>
+  <div class="tree">
+    <div class="q0">¿La tarea termina en una respuesta corta y cerrada?</div>
+    <div class="br">
+      <div class="card" style="border-color:var(--lora)"><span class="k">Sí · CW y CLF</span><h3 style="color:var(--lora)">Ajustar con QLoRA</h3><p>Aprende la frontera entre clases y el formato que lee el paso siguiente.</p></div>
+      <div class="card"><span class="k">No · QA</span><h3>Instruir al modelo base</h3><p>No hay una única respuesta correcta; el adaptador se repite y el base, guiado por el prompt, empata.</p></div>
+    </div>
+  </div>
+  <div class="recs" data-step="1">
+    <span class="k">Antes de adoptar un adaptador</span>
+    <div class="rec">Compararlo con el <b>mismo modelo base y el mismo prompt</b>.</div>
+    <div class="rec">Fijar el <b>criterio de aceptación</b> antes de mirar los resultados.</div>
+    <div class="rec">Mirar los errores <b>por fuente y por tipo</b>, no solo el promedio.</div>
+    <div class="rec">Probar en una <b>muestra etiquetada</b> de cada fuente nueva.</div>
+  </div>
+  <div class="recap" data-step="2">
+    <div><b style="color:var(--bits)">¿Cómo cabe?</b>NF4 + doble cuantización: 4,127 bits por peso en las capas lineales.</div>
+    <div><b style="color:var(--lora)">¿Cómo se especializa?</b>Base congelada y una corrección de rango 8 en todas las capas lineales.</div>
+    <div><b style="color:var(--ok)">¿Cuándo conviene?</b>Respuesta cerrada: ajustar. Abierta: instruir.</div>
+  </div>
+  <div class="source">Fuente: paper de triaje, versión corta (15-nov-2026), resumen y discusión</div>
+  <aside class="notes">
+    <p>Paso 0: la conclusión del paper en una pregunta.</p>
+    <p>→ Paso 1: lo que haría antes de adoptar cualquier adaptador.</p>
+    <p>→ Paso 2: las tres preguntas de la clase, respondidas. Abrir preguntas del grupo.</p>
+  </aside>
+</section>
+
+<!-- ============ A1 · CÓDIGO ============ -->
+<section class="slide" id="s-code" data-num="A1" data-steps="3" data-title="Código mínimo de QLoRA">
+  <h1 class="t">QLoRA en 20 líneas</h1>
+  <pre class="code dim" id="code-pre"></pre>
+  <div class="side card" id="code-side"></div>
+  <div class="source">transformers · peft · trl · bitsandbytes · hiperparámetros del paper (el reparto del lote efectivo de 16 es un ejemplo)</div>
+  <aside class="notes"><p>Recorrer por bloques: cargar en 4 bits, configurar LoRA, entrenar, encender y apagar. Es la misma estructura de los notebooks de entrenamiento del proyecto.</p></aside>
+</section>
+
+<!-- ============ A2 · REFERENCIAS ============ -->
+<section class="slide" id="s-refs" data-num="A2" data-steps="0" data-title="Referencias">
+  <h1 class="t">Referencias</h1>
+  <ol>
+    <li>Hu, E. J. et al. (2022). LoRA: Low-Rank Adaptation of Large Language Models. <i>ICLR 2022</i>.</li>
+    <li>Dettmers, T., Pagnoni, A., Holtzman, A. y Zettlemoyer, L. (2023). QLoRA: Efficient Finetuning of Quantized LLMs. <i>NeurIPS 2023</i>.</li>
+    <li>Dettmers, T. et al. (2022). LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale. <i>NeurIPS 2022</i>.</li>
+    <li>Gemma Team (2026). Gemma 4 Technical Report · ficha del modelo google/gemma-4-E2B-it en Hugging Face.</li>
+    <li>Hugging Face (2022). A Gentle Introduction to 8-bit Matrix Multiplication for transformers at scale. <i>Blog de Hugging Face</i>.</li>
+    <li>Schlichtkrull, M., Guo, Z. y Vlachos, A. (2023). AVeriTeC: A Dataset for Real-world Claim Verification with Evidence from the Web. <i>NeurIPS 2023, Datasets and Benchmarks</i>.</li>
+    <li>Agamez, C., Martinez-Santos, J. C., Puertas, E. y Serrano, J. (2026). ¿Ajustar o instruir? Adaptadores LoRA para el triaje editorial de afirmaciones con un modelo abierto pequeño. <span>Borrador, 15 de noviembre de 2026. VerbaNex AI Lab, Universidad Tecnológica de Bolívar.</span></li>
+  </ol>
+  <aside class="notes"><p>Esta presentación y su guion están en la carpeta clase-lora-cuantizacion del proyecto.</p></aside>
+</section>
+
+</div><!-- stage -->
+
+</div><!-- deck -->
+
+<div class="blackout" id="blackout"></div>
+<div class="help" id="help"><div class="card">
+  <h3>Atajos</h3>
+  <table>
+    <tr><td>→ · espacio</td><td>avanzar (paso a paso)</td></tr>
+    <tr><td>←</td><td>retroceder</td></tr>
+    <tr><td>T</td><td>tema claro / oscuro</td></tr>
+    <tr><td>P</td><td>vista de presentador (otra ventana)</td></tr>
+    <tr><td>O</td><td>vista general</td></tr>
+    <tr><td>R</td><td>repetir la animación</td></tr>
+    <tr><td>B</td><td>pantalla en negro</td></tr>
+    <tr><td>F</td><td>pantalla completa</td></tr>
+    <tr><td>Ctrl + P</td><td>imprimir / exportar PDF</td></tr>
+  </table>
+</div></div>
+<div class="hint" id="hint">← → navegar · T tema · P presentador · O vista general · ? atajos</div>
+
+<script type="application/json" id="datos">__DATOS__</script>
+<script>
+addEventListener("error", e => { document.documentElement.dataset.err = (document.documentElement.dataset.err || "") + e.message + " | "; });
+(() => {
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const NS = "http://www.w3.org/2000/svg";
+const S = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e; };
+const H = (tag, attrs = {}, parent, html) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (html != null) e.innerHTML = html; if (parent) parent.append(e); return e; };
+const fmt = (x, d = 3) => x.toLocaleString("es-CO", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fint = x => Math.round(x).toLocaleString("es-CO");
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function gauss(r) { const u = Math.max(r(), 1e-9), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+let DATA = {};
+try { DATA = JSON.parse($("#datos").textContent) || {}; } catch (e) { DATA = {}; }
+const REAL = !!(DATA.cuantizacion_a_mano && DATA.cuantizacion_a_mano.muestra_pesos);
+const bench = n => (DATA.benchmark || []).find(b => b.config === n) || null;
+const META = DATA.meta || {};
+const GPU = META.gpu ? META.gpu.replace(/^NVIDIA\s+/, "").replace(/^Tesla\s+/, "") : null;
+
+const PARAMS = new URLSearchParams(location.search);
+const MODE = PARAMS.has("presenter") ? "presenter" : PARAMS.has("embed") ? "embed" : "main";
+const TOTAL = 23;
+const ACTS = [
+  { name: "Apertura", from: 1, to: 3, c: "var(--base)" },
+  { name: "I · Cuantización", from: 4, to: 11, c: "var(--bits)" },
+  { name: "II · LoRA", from: 12, to: 18, c: "var(--lora)" },
+  { name: "III · Paper de triaje", from: 19, to: 22, c: "var(--ok)" },
+  { name: "Cierre", from: 23, to: 23, c: "var(--base)" },
+];
+
+/* ---------------- estimaciones (sin notebook) ----------------
+   Gemma 4 E2B: 5,1 B parámetros con embeddings (ficha del modelo).
+   Capas lineales: 2,34 B (estructura de un adaptador r = 8 en todas las capas lineales, archivos del proyecto):
+   decoder 1,877 B · audio 0,307 B · visión 0,153 B. El resto (embeddings, incl. PLE) se queda en 16 bits con bitsandbytes. */
+const E2B = { total: 5.1e9, lineal: 2.3366e9, dec: 1.8768e9, audio: 0.30697e9, vision: 0.15276e9, lora8: 18960384 };
+E2B.resto = E2B.total - E2B.lineal;
+const memE2B = bits => (E2B.lineal * bits / 8 + E2B.resto * 2) / 1e9;
+const LORA_GB = E2B.lora8 * 16 / 1e9;
+const EST = { bf16: memE2B(16), int8: memE2B(8), nf4: memE2B(4.5), nf4dq: memE2B(4.127), full: E2B.total * 16 / 1e9, lora: E2B.total * 2 / 1e9 + LORA_GB, qlora: memE2B(4.127) + LORA_GB };
+
+/* ---------------- theme ---------------- */
+function setTheme(t) { document.documentElement.dataset.theme = t; store.set("lora-theme", t); }
+setTheme(PARAMS.get("theme") || store.get("lora-theme") || "light");
+
+/* ---------------- slides & hooks ---------------- */
+const slides = $$(".slide");
+const hooks = {};
+let cur = 0, step = 0;
+const maxStep = i => +(slides[i].dataset.steps || 0);
+
+/* ======= utilidades compartidas ======= */
+const NF4L = [-1, -0.6961928, -0.5250731, -0.3949175, -0.2844414, -0.1847734, -0.0910500, 0, 0.0795803, 0.1609302, 0.2461123, 0.3379152, 0.4407098, 0.5626170, 0.7229568, 1];
+const uniL = b => { const k = 2 ** (b - 1) - 1, a = []; for (let i = -k; i <= k; i++) a.push(i / k); return a; };
+const nearestL = (lv, v) => { let lo = 0, hi = lv.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (lv[m] <= v) lo = m; else hi = m; } return (v - lv[lo] <= lv[hi] - v) ? lo : hi; };
+const WS = (() => {
+  if (REAL) return DATA.cuantizacion_a_mano.muestra_pesos.slice(0, 4096);
+  const r = rng(11);
+  return Array.from({ length: 4096 }, () => { const z = gauss(r); let c = 0; for (let i = 0; i < 6; i++) { const g = gauss(r); c += g * g; } return 0.02 * z / Math.sqrt(c / 6); });
+})();
+function blockStats(W, lv, B = 64) {
+  let se = 0, sw = 0; const use = new Array(lv.length).fill(0), xn = [];
+  for (let i = 0; i + B <= W.length; i += B) {
+    const b = W.slice(i, i + B), am = Math.max(...b.map(Math.abs)) || 1;
+    b.forEach(v => { const n = v / am, k = nearestL(lv, n); use[k]++; xn.push(n); se += (v - lv[k] * am) ** 2; sw += v * v; });
+  }
+  const tot = use.reduce((a, b) => a + b, 0), p = use.map(u => u / tot);
+  const H = -p.filter(x => x > 0).reduce((a, x) => a + x * Math.log2(x), 0);
+  return { err: Math.sqrt(se / sw) * 100, use: p, H, xn };
+}
+function hbars(host, rows, max, opts = {}) {
+  host.innerHTML = "";
+  rows.forEach(r => {
+    const e = H("div", { class: "r" }, host, `<span>${r.label}</span><div class="t"><div class="f"></div>${r.mark != null ? '<div class="mk2"></div>' : ""}</div><span class="v"></span>`);
+    const f = e.querySelector(".f"); f.style.background = r.color || "var(--base)"; f.style.width = "0%";
+    requestAnimationFrame(() => { f.style.width = `${Math.min(r.v / max, 1) * 100}%`; });
+    if (r.mark != null) e.querySelector(".mk2").style.left = `${Math.min(r.mark / max, 1) * 100}%`;
+    e.querySelector(".v").textContent = r.text;
+  });
+}
+
+/* ======= PORTADA ======= */
+hooks["s-portada"] = (() => {
+  const svg = $("#cover-svg");
+  const U = 18, FRAME_Y = 330, FRAME_H = 24 * U, X = 110, Wd = 500, BOTTOM = FRAME_Y + FRAME_H - 6;
+  const qloraGB = EST.qlora, fullGB = EST.full;
+  S("text", { x: X, y: FRAME_Y + FRAME_H + 46, class: "lbl" }, svg).textContent = "NVIDIA L4 · 24 GB · Google Colab";
+  const over = S("rect", { x: X + 6, width: Wd - 12, rx: 10, class: "blk", fill: "var(--err-soft)", stroke: "var(--err)", "stroke-width": 2.5, "stroke-dasharray": "0" }, svg);
+  const blk = S("rect", { x: X + 6, width: Wd - 12, rx: 10, class: "blk", fill: "var(--base-soft)", stroke: "var(--base)", "stroke-width": 2.5 }, svg);
+  const cut = S("path", { d: "", fill: "none", stroke: "var(--err)", "stroke-width": 2.5, class: "blk" }, svg);
+  const t1 = S("text", { x: X + 34, y: 0, class: "lbl-big blk" }, svg);
+  const t2 = S("text", { x: X + 34, y: 0, class: "lbl blk" }, svg);
+  const tOver = S("text", { x: X + Wd + 22, y: 0, class: "lbl blk", fill: "var(--err)" }, svg);
+  S("rect", { x: X, y: FRAME_Y, width: Wd, height: FRAME_H, rx: 14, class: "gpu-frame" }, svg);
+  const carts = ["CW", "CLF"].map((n, i) => {
+    const g = S("g", { class: "blk" }, svg); g.style.opacity = 0;
+    S("rect", { x: X + 40 + i * 132, y: 0, width: 108, height: 42, rx: 8, fill: "var(--lora-soft)", stroke: "var(--lora)", "stroke-width": 2.5 }, g);
+    S("text", { x: X + 94 + i * 132, y: 28, "text-anchor": "middle", style: "font:500 18px var(--mono);fill:var(--lora-ink)" }, g).textContent = n;
+    return g;
+  });
+  const cap = S("text", { x: X + 34, y: 0, class: "lbl blk", fill: "var(--lora)" }, svg);
+  const ty = (e, y) => { e.style.transform = `translateY(${y}px)`; };
+  function place(gb, color, label, sub) {
+    const h = gb * U, natural = BOTTOM - h, top = Math.max(natural, 40), inTop = Math.max(top, FRAME_Y + 6);
+    blk.style.y = `${inTop}px`; blk.style.height = `${BOTTOM - inTop}px`; blk.style.stroke = color;
+    if (top < FRAME_Y) {
+      over.style.y = `${top}px`; over.style.height = `${FRAME_Y - top + 6}px`; over.style.opacity = 1;
+      ty(tOver, FRAME_Y - 20); tOver.style.opacity = 1; tOver.textContent = "no cabe";
+      if (natural < 40) { const z = []; for (let k = 0; k <= 10; k++) z.push(`${k ? "L" : "M"}${X + 6 + k * (Wd - 12) / 10},${top + (k % 2 ? -12 : 0)}`); cut.setAttribute("d", z.join(" ")); cut.style.opacity = 1; } else cut.style.opacity = 0;
+    } else { over.style.y = `${FRAME_Y + 8}px`; over.style.height = "0px"; over.style.opacity = 0; tOver.style.opacity = 0; cut.style.opacity = 0; }
+    const y1 = (top < FRAME_Y ? top : inTop) + 58;
+    ty(t1, y1); t1.textContent = label; ty(t2, y1 + 38); t2.textContent = sub;
+    return inTop;
+  }
+  return { render(s) {
+    let top;
+    if (s === 0) top = place(fullGB, "var(--base)", "Ajuste completo · bf16 + AdamW", `≈ ${fmt(fullGB, 0)} GB (estimación)`);
+    else top = place(qloraGB, "var(--bits)", "QLoRA · base NF4 + LoRA", `≈ ${fmt(qloraGB, 1)} GB (estimación)`);
+    carts.forEach(g => { g.style.opacity = s >= 2 ? 1 : 0; g.style.transform = `translateY(${s >= 2 ? top - 52 : top - 140}px)`; });
+    ty(cap, top - 70); cap.style.opacity = s >= 2 ? 1 : 0; cap.textContent = "+ adaptadores LoRA de CW y CLF";
+  } };
+})();
+
+/* ======= SNAPPING ======= */
+hooks["s-snap"] = (() => {
+  const el = $("#s-snap"), svg = $("#snap-svg");
+  const NF4 = [-1, -0.6961928, -0.5250731, -0.3949175, -0.2844414, -0.1847734, -0.0910500, 0, 0.0795803, 0.1609302, 0.2461123, 0.3379152, 0.4407098, 0.5626170, 0.7229568, 1];
+  const uni = b => { const k = 2 ** (b - 1) - 1, a = []; for (let i = -k; i <= k; i++) a.push(i / k); return a; };
+  const MODES = {
+    bf16: { name: "bf16", lv: null, bits: 16, note: "sin cuantizar" },
+    int8: { name: "INT8", lv: uni(8), bits: 8.5, note: "8 + 32/64" },
+    int4: { name: "INT4", lv: uni(4), bits: 4.5, note: "4 + 32/64" },
+    nf4: { name: "NF4", lv: NF4, bits: 4.5, note: "4,127 con double quant" },
+    int2: { name: "INT2", lv: uni(2), bits: 2.5, note: "2 + 32/64" },
+  };
+  // pesos simulados (t de Student) con la forma típica de los pesos de una red
+  let W;
+  if (REAL) W = DATA.cuantizacion_a_mano.muestra_pesos.slice(0, 4096);
+  else { const r = rng(11); W = Array.from({ length: 4096 }, () => { const z = gauss(r); let c = 0; for (let i = 0; i < 6; i++) { const g = gauss(r); c += g * g; } return 0.02 * z / Math.sqrt(c / 6); }); }
+  const B = 64, blocks = [];
+  for (let i = 0; i + B <= W.length; i += B) blocks.push(W.slice(i, i + B));
+  const am = blocks.map(b => Math.max(...b.map(Math.abs)) || 1);
+  const ratios = blocks.map((b, i) => { const sd = Math.sqrt(b.reduce((s, v) => s + v * v, 0) / b.length); return am[i] / sd; });
+  const order = ratios.map((r, i) => [r, i]).sort((a, b) => a[0] - b[0]);
+  const bi = order[Math.floor(order.length * 0.55)][1];
+  const dn = blocks[bi].map(v => v / am[bi]);
+  const nearest = (lv, v) => { let lo = 0, hi = lv.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (lv[m] <= v) lo = m; else hi = m; } return (v - lv[lo] <= lv[hi] - v) ? lv[lo] : lv[hi]; };
+  const relErr = lv => { if (!lv) return 0; let se = 0, sw = 0; blocks.forEach((b, i) => b.forEach(v => { const q = nearest(lv, v / am[i]) * am[i]; se += (v - q) ** 2; sw += v * v; })); return Math.sqrt(se / sw) * 100; };
+  const ERR = {}; for (const k in MODES) ERR[k] = relErr(MODES[k].lv);
+
+  const X0 = 150, X1 = 1190, YC = 300, AMP = 255;
+  const X = i => X0 + i * (X1 - X0) / (dn.length - 1), Y = v => YC - v * AMP;
+  S("line", { x1: X0 - 40, x2: X1 + 30, y1: YC, y2: YC, class: "ax", "stroke-dasharray": "4 8" }, svg);
+  [[1, "+absmax"], [0, "0"], [-1, "-absmax"]].forEach(([v, t]) => { S("text", { x: X0 - 44, y: Y(v) + 6, "text-anchor": "end", class: "axl" }, svg).textContent = t; });
+  const gL = S("g", {}, svg), gE = S("g", {}, svg), gD = S("g", {}, svg);
+  const lines = Array.from({ length: 255 }, () => { const g = S("g", { class: "lv" }, gL); S("line", { x1: X0 - 34, x2: X1 + 24, y1: 0, y2: 0 }, g); g.style.opacity = 0; g.style.transform = `translateY(${YC}px)`; return g; });
+  const errs = dn.map((v, i) => { const r = S("rect", { x: X(i) - 2.5, y: 0, width: 5, height: 1, class: "er" }, gE); r.style.opacity = 0; return r; });
+  const dots = dn.map((v, i) => { const c = S("circle", { cx: 0, cy: 0, r: 8.5, class: "dt" }, gD); c.style.transform = `translate(${X(i)}px,${Y(v)}px)`; return c; });
+
+  const btns = $("#snap-btns");
+  Object.keys(MODES).forEach(k => { const b = H("button", { "data-m": k }, btns, MODES[k].name); b.addEventListener("click", e => { e.stopPropagation(); show(k, true, true); }); });
+
+  const CAPS = [
+    "64 pesos de un bloque, divididos por su <b>absmax</b>: todos quedan en [−1, 1] y uno toca el borde.",
+    "<b>INT4</b>: 15 niveles equiespaciados. La mayoría de los pesos vive cerca de 0, donde hay pocos niveles.",
+    "Cada peso salta al nivel más cercano. Las barras coral son el <b>error de cuantización</b>.",
+    "<b>NF4</b>: los 16 niveles están en los cuantiles de una normal. Más resolución donde hay más pesos, mismos 4 bits.",
+  ];
+  function show(mode, levels, snapped, capIdx) {
+    const m = MODES[mode], lv = m.lv;
+    $$("button", btns).forEach(b => b.classList.toggle("on", b.dataset.m === mode && snapped));
+    lines.forEach((g, k) => {
+      if (levels && lv && k < lv.length) { g.style.transform = `translateY(${Y(lv[k])}px)`; g.style.opacity = lv.length > 20 ? 0.32 : 0.9; g.classList.toggle("thin", lv.length > 20); }
+      else { g.style.opacity = 0; }
+    });
+    svg.classList.toggle("snapped", !!(snapped && lv));
+    dn.forEach((v, i) => {
+      const q = snapped && lv ? nearest(lv, v) : v;
+      dots[i].style.transform = `translate(${X(i)}px,${Y(q)}px)`;
+      const top = Math.min(Y(v), Y(q)), h = Math.abs(Y(v) - Y(q));
+      errs[i].style.transform = `translate(0px,${top}px) scale(1,${Math.max(h, 0.01)})`;
+      errs[i].style.opacity = snapped && lv && h > 0.5 ? 0.9 : 0;
+    });
+    $("#snap-lv").textContent = lv ? fint(lv.length) : "65 536";
+    $("#snap-bits").textContent = String(m.bits).replace(".", ",");
+    $("#snap-bits-n").textContent = m.note;
+    $("#snap-err").textContent = snapped || !lv ? fmt(ERR[mode], 1) : "—";
+    $("#snap-cap").innerHTML = capIdx != null ? CAPS[capIdx] : (mode === "int2" ? "<b>INT2</b>: tres niveles (−1, 0, +1). Casi todo se aplasta a cero." : mode === "int8" ? "<b>INT8</b>: 255 niveles. El error es casi invisible: por eso INT8 es la cuantización «segura»." : mode === "bf16" ? "<b>bf16</b>: el formato original del checkpoint, sin cuantizar." : CAPS[mode === "nf4" ? 3 : 2]);
+  }
+  $("#snap-err-n").textContent = "4 096 pesos simulados con la forma típica de los pesos de una red (t de Student), bloques de 64";
+  return { render(s) {
+    if (s === 0) show("bf16", false, false, 0);
+    else if (s === 1) show("int4", true, false, 1);
+    else if (s === 2) show("int4", true, true, 2);
+    else show("nf4", true, true, 3);
+  } };
+})();
+
+/* ======= MORPH ======= */
+hooks["s-morph"] = (() => {
+  const svg = $("#morph-svg"), D = 12, C = 28, GAP = 3;
+  const r0 = rng(5);
+  const Wv = Array.from({ length: D }, () => Array.from({ length: D }, () => gauss(r0)));
+  const Bf = Array.from({ length: D }, () => Array.from({ length: 4 }, () => gauss(r0)));
+  const Af = Array.from({ length: 4 }, () => Array.from({ length: D }, () => gauss(r0)));
+  const WX = 40, WY = 190, DX = 740, DY = 190;
+  const gW = S("g", { class: "g" }, svg), gA = S("g", { class: "g" }, svg), gB = S("g", { class: "g" }, svg), gD = S("g", { class: "g" }, svg);
+  const wmax = Math.max(...Wv.flat().map(Math.abs));
+  const cell = (g, x, y, color, op) => S("rect", { x, y, width: C - GAP, height: C - GAP, rx: 4, fill: color, "fill-opacity": op, class: "c" }, g);
+  Wv.forEach((row, i) => row.forEach((v, j) => cell(gW, WX + j * C, WY + i * C, "var(--base)", 0.12 + 0.78 * Math.abs(v) / wmax)));
+  const lw = S("text", { x: WX, y: WY + D * C + 46, class: "lab" }, svg); lw.textContent = "W · d × d · congelada";
+  const plus = S("text", { x: 545, y: WY + D * C / 2 + 22, class: "op", "text-anchor": "middle" }, svg); plus.textContent = "+";
+  const frame = S("rect", { x: DX - 6, y: DY - 6, width: D * C + 9, height: D * C + 9, rx: 8, fill: "none", stroke: "var(--lora)", "stroke-width": 2, "stroke-dasharray": "6 6" }, svg);
+  const lD = S("text", { x: DX, y: DY + D * C + 46, class: "lab", fill: "var(--lora)" }, svg);
+  const lA = S("text", { class: "labs" }, svg), lB = S("text", { class: "labs", "text-anchor": "end" }, svg);
+  const lM = S("text", { x: WX, y: WY + D * C + 82, class: "labs" }, svg);
+  let r = 8, d = 2048, cellsD = [];
+  function build() {
+    const rv = Math.min(r, 4);
+    gA.innerHTML = ""; gB.innerHTML = ""; gD.innerHTML = "";
+    const ay = DY - 18 - rv * C, bx = DX - 18 - rv * C;
+    for (let k = 0; k < rv; k++) for (let j = 0; j < D; j++) cell(gA, DX + j * C, ay + k * C, "var(--lora)", 0.2 + 0.6 * Math.abs(Af[k][j]) / 2.5);
+    for (let i = 0; i < D; i++) for (let k = 0; k < rv; k++) cell(gB, bx + k * C, DY + i * C, "var(--lora)", 0.2 + 0.6 * Math.abs(Bf[i][k]) / 2.5);
+    lA.setAttribute("x", DX + D * C + 16); lA.setAttribute("y", ay + rv * C / 2 + 7); lA.textContent = `A · r × d`;
+    lB.setAttribute("x", bx - 14); lB.setAttribute("y", DY + D * C / 2 + 7); lB.textContent = `B · d × r`;
+    const dv = Array.from({ length: D }, (_, i) => Array.from({ length: D }, (_, j) => { let s = 0; for (let k = 0; k < rv; k++) s += Bf[i][k] * Af[k][j]; return s; }));
+    const dm = Math.max(...dv.flat().map(Math.abs)) || 1;
+    cellsD = [];
+    dv.forEach((row, i) => row.forEach((v, j) => { const c = cell(gD, DX + j * C, DY + i * C, "var(--lora)", 0.1 + 0.8 * Math.abs(v) / dm); c.style.transitionDelay = `${(i + j) * 22}ms`; cellsD.push(c); }));
+    lD.textContent = `ΔW = B·A · rango ${r}${r > 4 ? " (se dibujan 4)" : ""}`;
+    // métricas
+    const full = d * d, lo = r * 2 * d, pct = lo / full * 100;
+    $("#m-rv").textContent = r; $("#m-full").textContent = fint(full); $("#m-lora").textContent = fint(lo);
+    $("#m-pct").textContent = `${pct < 1 ? fmt(pct, 2) : fmt(pct, 1)} %`; $("#m-bar").style.width = `${Math.max(pct, 0.6)}%`;
+    lM.textContent = `α / r = 16 / ${r} = ${fmt(16 / r, r > 16 ? 2 : r > 2 ? 1 : 0)}`;
+  }
+  function render(s) {
+    gA.style.opacity = s >= 1 ? (s >= 3 ? 0.25 : 1) : 0; gB.style.opacity = gA.style.opacity;
+    gA.style.transform = s >= 1 ? "none" : "translateY(-30px)"; gB.style.transform = s >= 1 ? "none" : "translateX(-30px)";
+    lA.style.opacity = lB.style.opacity = s >= 1 && s < 3 ? 1 : 0;
+    frame.style.opacity = s >= 1 && s < 3 ? 1 : 0; frame.style.transition = "opacity .4s";
+    cellsD.forEach(c => c.style.opacity = s >= 2 ? 1 : 0);
+    lD.style.opacity = s === 2 ? 1 : 0; lD.style.transition = "opacity .4s";
+    gD.style.transform = s >= 3 ? `translate(${WX - DX}px,0px)` : "none";
+    gD.style.opacity = s >= 3 ? 0.78 : 1;
+    plus.style.opacity = s >= 3 ? 0 : 1; plus.style.transition = "opacity .4s";
+    lw.textContent = s >= 3 ? "W′ = W + ΔW · se puede fusionar o dejar aparte" : "W · d × d · congelada";
+    lM.style.opacity = s >= 3 ? 1 : 0; lM.style.transition = "opacity .4s";
+  }
+  const dBtns = $("#m-d");
+  [1536, 2048, 4096].forEach(v => { const b = H("button", {}, dBtns, fint(v)); b.addEventListener("click", e => { e.stopPropagation(); d = v; $$("button", dBtns).forEach(x => x.classList.toggle("on", x === b)); build(); render(step); }); if (v === d) b.classList.add("on"); });
+  const rIn = $("#m-r");
+  rIn.addEventListener("input", () => { r = +rIn.value; build(); if (cur === slides.indexOf($("#s-morph"))) { cellsD.forEach(c => c.style.transitionDelay = "0ms"); render(step); } });
+  rIn.addEventListener("change", () => rIn.blur());
+  build();
+  return { render };
+})();
+
+/* ======= BASE + ADAPTADOR ======= */
+hooks["s-swap"] = (() => {
+  const rig = $("#sw-rig"), base = $("#sw-base");
+  const CARTS = [{ id: "CW", st: "adoptado" }, { id: "CLF", st: "adoptado" }, { id: "QA", st: "no se adopta", rej: true }];
+  const CW_ = 130, GAPX = (560 - 3 * CW_) / 2, SOCK_X = 215, DOCK_Y = 250 - 122 + 16;
+  const els = CARTS.map((c, i) => {
+    const e = H("div", { class: "cart" + (c.rej ? " rej" : "") }, rig, `<b>${c.id}</b><small>LoRA</small><small>${c.st}</small>`);
+    c.x = i * (CW_ + GAPX); e.style.left = `${c.x}px`; return e;
+  });
+  const CLAIMS = {
+    cw: { k: "Afirmación · AVeriTeC_test_6", t: "The Trump administration built the greatest economy in the history of the world.", m: "Etiqueta humana: <b>verificable</b> (en AVeriTeC todas lo son)", hq: "" },
+    dev: { k: "Afirmación · AVeriTeC_dev_0", t: "In a letter to Steve Jobs, Sean Connery refused to appear in an apple commercial.", m: "Etiqueta humana: <b>Event/Property Claim</b>", hq: "" },
+  };
+  let shown = null;
+  function claim(key, s) {
+    const C = CLAIMS[key];
+    const hq = s >= 3 ? "Preguntas humanas: «Where was the claim first published» · «What kind of website is Scoopertino»" : "";
+    if (shown === key + hq) return;
+    const els2 = [$("#sw-claim"), $("#sw-meta")];
+    const swap = () => { $("#sw-k").textContent = C.k; $("#sw-claim").textContent = C.t; $("#sw-meta").innerHTML = C.m; $("#sw-hq").textContent = hq; els2.forEach(e => e.style.opacity = 1); };
+    if (shown && shown.split("Preg")[0] !== key) { els2.forEach(e => e.style.opacity = 0); setTimeout(swap, 300); } else swap();
+    shown = key + hq;
+  }
+  return { render(s) {
+    claim(s >= 2 ? "dev" : "cw", s);
+    const dock = s >= 1 && s <= 3 ? CARTS[s - 1].id : null;
+    CARTS.forEach((c, i) => {
+      const d = c.id === dock;
+      els[i].style.transform = d ? `translate(${SOCK_X - c.x}px,${DOCK_Y}px)` : "none";
+      els[i].classList.toggle("docked", d);
+    });
+    base.classList.toggle("live", !!dock && dock !== "QA");
+  } };
+})();
+
+/* ======= AJUSTAR O INSTRUIR ======= */
+hooks["s-fit"] = (() => {
+  // CW por fuente: figura de check-worthiness del paper (figuras.py, CW_DS)
+  const CWDS = { names: ["CheckThat! 2024|debates · 6.138", "AVeriTeC|ya verificadas · 2.213", "MultiCW|texto formal · 908", "Tuits de COVID-19|ausentes del entrenamiento · 871", "Todas|10.130"],
+    recall: { a: [0.614, 0.931, 0.469, 0.195, 0.724], b: [0.368, 0.686, 0.552, 0.506, 0.564] },
+    f1: { a: [0.665, 0.964, 0.635, 0.308, 0.806], b: [0.500, 0.814, 0.575, 0.572, 0.679] } };
+  // CLF por tipo: sección 5 del paper
+  const CLFT = { names: ["Evento o propiedad|307", "Numérica|110", "Verificación de cita|69", "Causal|54", "Postura|29"],
+    a: [0.831, 0.809, 0.661, 0.384, 0.256], b: [0.754, 0.726, 0.495, 0.382, 0.245] };
+  function dumbbells(host, names) {
+    return names.map((n, i) => {
+      const [nm, sub] = n.split("|");
+      const r = H("div", { class: "db" + (i === names.length - 1 && host.id === "fit-cw-rows" ? " tot" : "") }, host,
+        `<span class="nm">${nm}<small>${sub}</small></span><div class="tr"><div class="seg"></div><div class="dot b"></div><div class="dot a"></div></div><span class="v"></span>`);
+      return { seg: r.querySelector(".seg"), b: r.querySelector(".dot.b"), a: r.querySelector(".dot.a"), v: r.querySelector(".v") };
+    });
+  }
+  function setDB(rows, A, B) {
+    rows.forEach((r, i) => {
+      const a = A[i], b = B[i], lo = Math.min(a, b), up = a >= b;
+      r.b.style.left = `${b * 100}%`; r.a.style.left = `${a * 100}%`;
+      r.seg.style.left = `${lo * 100}%`; r.seg.style.width = `${Math.abs(a - b) * 100}%`;
+      r.seg.style.background = up ? "var(--lora)" : "var(--err)";
+      r.v.innerHTML = `${fmt(b)} → <b class="${up ? "" : "dn"}">${fmt(a)}</b>`;
+    });
+  }
+  const cwRows = dumbbells($("#fit-cw-rows"), CWDS.names);
+  const clfRows = dumbbells($("#fit-clf-rows"), CLFT.names);
+  let metric = "f1";
+  const mHost = $("#fit-cw-m");
+  [["f1", "F1"], ["recall", "Recall"]].forEach(([k, t]) => { const b = H("button", { "data-m": k }, mHost, t); b.addEventListener("click", e => { e.stopPropagation(); metric = k; drawCW(); }); });
+  function drawCW() { setDB(cwRows, CWDS[metric].a, CWDS[metric].b); $$("button", mHost).forEach(b => b.classList.toggle("on", b.dataset.m === metric)); }
+  // QA: dispersión F1 vs preguntas distintas (figura de QA del paper: RUNS y BASE_QA)
+  const svg = $("#qa-svg");
+  const X = v => 90 + (v - 40) / 60 * 1000, Y = v => 300 - (v - 0.57) / 0.05 * 262;
+  S("rect", { x: X(90), y: Y(0.62), width: X(100) - X(90), height: Y(0.604687) - Y(0.62), class: "acc" }, svg);
+  S("text", { x: X(95), y: Y(0.62) + 26, "text-anchor": "middle", class: "acct" }, svg).textContent = "se acepta";
+  S("line", { x1: X(40), x2: X(100), y1: 300, y2: 300, class: "ax" }, svg);
+  S("line", { x1: X(40), x2: X(40), y1: 38, y2: 300, class: "ax" }, svg);
+  [40, 50, 60, 70, 80, 90, 100].forEach(v => S("text", { x: X(v), y: 324, "text-anchor": "middle", class: "tk" }, svg).textContent = `${v} %`);
+  [0.57, 0.58, 0.59, 0.60, 0.61, 0.62].forEach(v => S("text", { x: X(40) - 12, y: Y(v) + 5, "text-anchor": "end", class: "tk" }, svg).textContent = fmt(v, 2));
+  S("text", { x: X(70), y: 352, "text-anchor": "middle", class: "tl" }, svg).textContent = "preguntas distintas en todo el conjunto";
+  S("text", { x: 14, y: 26, class: "tl" }, svg).textContent = "F1 (similitud con preguntas humanas)";
+  S("line", { x1: X(90), x2: X(90), y1: 38, y2: 300, stroke: "var(--ok)", "stroke-width": 1.5, "stroke-dasharray": "6 6" }, svg);
+  S("line", { x1: X(40), x2: X(100), y1: Y(0.604687), y2: Y(0.604687), stroke: "var(--base)", "stroke-width": 1.5, "stroke-dasharray": "6 6" }, svg);
+  [[1, 56.73, 0.600533], [2, 50.60, 0.577306], [3, 56.68, 0.610497], [4, 53.51, 0.577373]].forEach(([k, x, y]) => {
+    S("circle", { cx: X(x), cy: Y(y), r: 12, fill: "var(--lora)" }, svg);
+    const left = k === 1 || k === 2;
+    S("text", { x: X(x) + (left ? -18 : 18), y: Y(y) + (k === 1 ? 24 : 6), "text-anchor": left ? "end" : "start", class: "tl", fill: "var(--lora)" }, svg).textContent = `corrida ${k}`;
+  });
+  S("circle", { cx: X(99.43), cy: Y(0.604687), r: 12, fill: "var(--bg)", stroke: "var(--base)", "stroke-width": 3.5 }, svg);
+  S("text", { x: X(99.43) - 18, y: Y(0.604687) + 32, "text-anchor": "end", class: "tl" }, svg).textContent = "base";
+  const VERD = [
+    { w: "Se adopta", c: "var(--lora)", p: "F1 de la clase verificable: <b>0,679 → 0,806</b>. Bajan los dos errores: <b>696</b> afirmaciones perdidas menos (1.203 frente a 1.899) y <b>112</b> falsas alarmas menos.", b: "En tuits de COVID-19, ausentes del entrenamiento, el recall cae de 0,506 a 0,195." },
+    { w: "Se adopta", c: "var(--lora)", p: "Más fiable que simplemente más acertado: coincidencia exacta <b>0,356 → 0,609</b> y ninguna salida ilegible (el base: 77, 15,7 %).", b: "Tiende a responder «evento o propiedad»: acierta causal en 19 de 54 (base: 29) y postura en 5 de 29 (base: 13)." },
+    { w: "No se adopta", c: "var(--err)", p: "Empata en F1 (<b>0,610</b> frente a 0,605), pero solo el <b>56,7 %</b> de sus preguntas son distintas y repite una pregunta en <b>237 de 360</b> afirmaciones.", b: "Criterio: F1 sobre el base y al menos 90 % de preguntas distintas. Ninguna de las 4 corridas lo cumple." },
+  ];
+  const SRC = ["Fuente: paper de triaje, versión corta (15-nov-2026) · sección 4, tabla y figura de check-worthiness",
+    "Fuente: paper de triaje, versión corta (15-nov-2026) · sección 5, tabla y figura de tipificación",
+    "Fuente: paper de triaje, versión corta (15-nov-2026) · sección 6, tabla y figura de generación de preguntas"];
+  function verdict(i) { const v = VERD[i]; $("#fit-verdict").innerHTML = `<span class="k">Veredicto del paper · ${["CW", "CLF", "QA"][i]}</span><div class="word" style="color:${v.c}">${v.w}</div><p>${v.p}</p><p class="but">${v.b}</p>`; }
+  const tabs = $("#fit-tabs"); let tab = 0;
+  ["CW · ¿merece verificarse?", "CLF · ¿de qué tipo?", "QA · ¿qué preguntar?"].forEach((t, i) => { const b = H("button", {}, tabs, t); b.addEventListener("click", e => { e.stopPropagation(); setTab(i); }); });
+  function setTab(i) {
+    tab = i; $$("button", tabs).forEach((b, k) => b.classList.toggle("on", k === i));
+    ["#fit-cw", "#fit-clf", "#fit-qa"].forEach((q, k) => $(q).classList.toggle("hide", k !== i));
+    verdict(i); $("#fit-src").textContent = SRC[i];
+    if (i === 1) setDB(clfRows, CLFT.a, CLFT.b);
+  }
+  drawCW(); setDB(clfRows, CLFT.a, CLFT.b);
+  return { render(s) { setTab(Math.min(s, 2)); } };
+})();
+
+/* ======= 4 · CALCULADORA ======= */
+hooks["s-calc"] = (() => {
+  // [clave, etiqueta, parámetros totales (B), parámetros en capas lineales (B)]
+  const MODELS = [["E2B", "E2B · 5,1 B", 5.1, 2.3366], ["E4B", "E4B · 8 B", 8, 4.5], ["13B", "13 B", 13, 12.7], ["70B", "70 B", 70, 69.5]];
+  const MODES = [["inf", "Inferencia"], ["full", "Ajuste completo"], ["lora", "LoRA"], ["qlora", "QLoRA"]];
+  const PREC = [["fp32", "fp32", 4], ["bf16", "bf16", 2], ["int8", "INT8", 1], ["nf4", "NF4 + DQ", 4.127 / 8]];
+  const GPUS = [["T4", 16], ["L4 · Colab", 24], ["A100 40", 40], ["A100 / H100 80", 80]];
+  const F = E2B.lora8 / E2B.total;
+  const SEG = { w: ["pesos del modelo", "var(--base)"], g: ["gradientes", "color-mix(in srgb,var(--base) 45%,var(--surface2))"], master: ["copia maestra fp32", "var(--bits)"], opt: ["AdamW: m y v", "var(--err)"], lora: ["LoRA: pesos, gradientes y AdamW", "var(--lora)"] };
+  let m = "E2B", mode = "inf", p = "bf16";
+  const MAX = 100;
+  const bar = $("#calc-bar"), ticks = $("#calc-ticks");
+  [0, 20, 40, 60, 80, 100].forEach(v => { const t = H("span", {}, ticks, `${v} GB`); t.style.left = `${v / MAX * 100}%`; });
+  const segEls = {};
+  Object.keys(SEG).forEach(k => { segEls[k] = H("div", { class: "sg" }, bar); segEls[k].style.background = SEG[k][1]; });
+  GPUS.forEach(([n, g]) => { const e = H("div", { class: "gpu" + (g === 24 ? " l4" : "") }, bar, `<span>${n}</span>`); e.style.left = `${g / MAX * 100}%`; });
+  const ovf = H("div", { class: "ovf" }, bar);
+  const btn = (host, list, set) => list.forEach(([k, t]) => { const b = H("button", { "data-k": k }, host, t); b.addEventListener("click", e => { e.stopPropagation(); set(k); draw(); }); });
+  btn($("#calc-m"), MODELS, k => m = k);
+  btn($("#calc-mode"), MODES, k => mode = k);
+  btn($("#calc-p"), PREC, k => p = k);
+  function draw() {
+    const MM = MODELS.find(x => x[0] === m), Pn = MM[2], P = Pn * 1e9, L = MM[3] * 1e9, by = PREC.find(x => x[0] === p)[2];
+    const q = p === "int8" || p === "nf4";
+    const parts = mode === "inf" ? { w: q ? L * by + (P - L) * 2 : P * by } :
+      mode === "full" ? { w: 2 * P, g: 2 * P, master: 4 * P, opt: 8 * P } :
+      mode === "lora" ? { w: 2 * P, lora: 16 * P * F } : { w: L * 4.127 / 8 + (P - L) * 2, lora: 16 * P * F };
+    const tot = Object.values(parts).reduce((a, b) => a + b, 0) / 1e9;
+    $("#calc-gb").textContent = fmt(tot, tot < 10 ? 1 : 0);
+    const pct = fmt(F * 100, 2), gemma = m === "E2B" || m === "E4B";
+    const noq = `${fmt((P - L) / 1e9, 1)} B en embeddings y normas siguen en 16 bits${gemma ? " (en Gemma 4, las Per-Layer Embeddings)" : ""}`;
+    const D = {
+      inf: q ? `${PREC.find(x => x[0] === p)[1]} solo en las capas lineales (${fmt(L / 1e9, 1)} B); ${noq}.` : `${p}: ${String(by).replace(".", ",")} bytes por parámetro × ${fmt(Pn, 1)} B parámetros.`,
+      full: "Por parámetro: 2 bytes de pesos bf16 + 2 de gradientes + 4 de copia maestra fp32 + 8 de AdamW = 16 bytes.",
+      lora: `Base congelada en bf16 (sin gradientes ni optimizador) + ${pct} % de parámetros entrenables a 16 bytes (adaptador r = 8 en todas las capas lineales).`,
+      qlora: `Capas lineales en NF4 + DQ (4,127 bits); ${noq}. + ${pct} % entrenable a 16 bytes.`,
+    };
+    $("#calc-desc").textContent = D[mode];
+    let x = 0;
+    Object.keys(SEG).forEach(k => {
+      const v = (parts[k] || 0) / 1e9, w = Math.max(0, Math.min(v, MAX - x));
+      segEls[k].style.left = `${x / MAX * 100}%`; segEls[k].style.width = `${w / MAX * 100}%`; x = Math.min(MAX, x + v);
+    });
+    ovf.textContent = tot > MAX ? `→ ${fmt(tot, 0)} GB` : "";
+    $("#calc-leg").innerHTML = Object.keys(parts).map(k => `<span><i style="background:${SEG[k][1]}"></i>${SEG[k][0]}<b>${fmt(parts[k] / 1e9, parts[k] / 1e9 < 10 ? 1 : 0)} GB</b></span>`).join("");
+    $("#calc-fit").innerHTML = GPUS.map(([n, g]) => `<span class="${tot <= g ? "y" : "n"}">${n}: ${tot <= g ? "cabe" : "no cabe"}</span>`).join("");
+    $("#calc-pwrap").classList.toggle("off", mode !== "inf");
+    [["#calc-m", m], ["#calc-mode", mode], ["#calc-p", p]].forEach(([h, v]) => $$("button", $(h)).forEach(b => b.classList.toggle("on", b.dataset.k === v)));
+  }
+  return { render(st) { m = "E2B"; p = "bf16"; mode = ["inf", "full", "lora", "qlora"][st]; draw(); } };
+})();
+
+/* ======= 5 · FORMATOS ======= */
+hooks["s-fmt"] = (() => {
+  const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
+  const toBF16 = x => { f32[0] = x; let u = u32[0]; if ((u & 0x7F800000) === 0x7F800000) return f32[0]; u = (u + 0x7FFF + ((u >> 16) & 1)) >>> 0; u32[0] = u & 0xFFFF0000; return f32[0]; };
+  const toF16 = x => { if (!isFinite(x) || x === 0) return x; const a = Math.abs(x), sg = Math.sign(x); if (a >= 65520) return sg * Infinity; if (a < 2 ** -25) return 0; if (a < 2 ** -14) return sg * Math.round(a / 2 ** -24) * 2 ** -24; let e = Math.floor(Math.log2(a)), mm = Math.round(a / 2 ** e * 1024) / 1024; if (mm >= 2) { mm /= 2; e++; } return sg * mm * 2 ** e; };
+  const ROWS = [
+    { n: "fp32", bits: [["s", 1], ["e", 8], ["m", 23]], by: 4, rng: "±3,4e38", f: x => Math.fround(x), st: 0 },
+    { n: "bf16", bits: [["s", 1], ["e", 8], ["m", 7]], by: 2, rng: "±3,4e38", f: toBF16, st: 1 },
+    { n: "fp16", bits: [["s", 1], ["e", 5], ["m", 10]], by: 2, rng: "±65 504", f: toF16, st: 1 },
+    { n: "int8", bits: [["n", 8]], by: 1, rng: "−128 … 127", f: null, st: 2 },
+    { n: "int4", bits: [["n", 4]], by: 0.5, rng: "−8 … 7", f: null, st: 2 },
+  ];
+  const tab = $("#fmt-tab");
+  H("div", { class: "frow hd" }, tab, "<span>formato</span><span>bits</span><span>bytes</span><span>E2B · GB</span><span>se guarda como</span>");
+  const vals = ROWS.map(r => {
+    const e = H("div", { class: "frow", "data-step": r.st }, tab,
+      `<span class="nm">${r.n}</span><div class="bits">${r.bits.map(([c, n]) => `<i class="${c}"></i>`.repeat(n)).join("")}</div><span class="by">${String(r.by).replace(".", ",")}</span><span class="gb">${fmt(5.1 * r.by, r.by < 1 ? 2 : 1)}</span><span class="val"></span>`);
+    return e.querySelector(".val");
+  });
+  const inp = $("#fmt-x");
+  const show = v => {
+    if (!isFinite(v)) return String(v).replace("Infinity", "∞");
+    if (v === 0) return "0";
+    const a = Math.abs(v), t = a >= 1e-3 && a < 1e7 ? v.toPrecision(9).replace(/0+$/, "").replace(/\.$/, "") : v.toExponential(6);
+    return t.replace(".", ",");
+  };
+  function draw() {
+    const x = parseFloat(String(inp.value).replace(/\s/g, "").replace(",", "."));
+    ROWS.forEach((r, i) => {
+      if (!r.f) { vals[i].innerHTML = `necesita una escala<small>rango ${r.rng} · sin exponente</small>`; return; }
+      if (!isFinite(x)) { vals[i].textContent = "—"; return; }
+      const y = r.f(x), er = isFinite(y) && x !== 0 ? Math.abs(y - x) / Math.abs(x) * 100 : null;
+      vals[i].innerHTML = `${show(y)}<small>rango ${r.rng}${er != null ? ` · error ${er < 1e-4 ? "<0,0001" : fmt(er, er < 0.01 ? 4 : 2)} %` : !isFinite(y) ? " · desborda" : ""}</small>`;
+    });
+  }
+  inp.addEventListener("input", draw);
+  inp.addEventListener("keydown", e => e.stopPropagation());
+  [["0,1", "0,1"], ["π", "3,14159265"], ["70 000", "70000"], ["0,00001", "0,00001"]].forEach(([t, v]) => { const b = H("button", {}, $("#fmt-pre"), t); b.addEventListener("click", e => { e.stopPropagation(); inp.value = v; draw(); }); });
+  draw();
+  return { render() {} };
+})();
+
+/* ======= 6 · ESCALAR Y REDONDEAR ======= */
+hooks["s-scale"] = (() => {
+  const X = [0.12, -0.43, 0.88, 0.05, -1.31, 0.27, -0.06, 0.61];
+  const grid = $("#sc-grid"); let Q = 127, cur6 = 0;
+  const LAB = ["x · peso en bf16", "x · Q / absmax", "q = round(·)", "x̂ = q · absmax / Q", "error |x − x̂|"];
+  const rows = LAB.map((l, ri) => {
+    const st = [0, 2, 2, 3, 3][ri];
+    const g = H("div", { class: "rowg" }, grid);
+    const lab = H("div", { class: "rl", "data-step": st }, g, l);
+    const cells = X.map(() => H("div", { class: "c", "data-step": st }, g, ""));
+    return { lab, cells };
+  });
+  const am = Math.max(...X.map(Math.abs)), ix = X.findIndex(v => Math.abs(v) === am);
+  function draw(s) {
+    const sc = Q / am;
+    X.forEach((x, i) => {
+      const y = x * sc, q = Math.round(y), xh = q / sc, er = Math.abs(x - xh);
+      rows[0].cells[i].textContent = fmt(x, 2);
+      rows[1].cells[i].textContent = fmt(y, 1);
+      rows[2].cells[i].textContent = String(q).replace("-", "−");
+      rows[3].cells[i].textContent = fmt(xh, 3);
+      rows[4].cells[i].textContent = fmt(er, 3);
+      rows[4].cells[i].style.color = er > 0.02 ? "var(--err)" : "var(--mut)";
+      rows[0].cells[i].classList.toggle("mx", s >= 1 && i === ix);
+      rows[2].cells[i].classList.add("q");
+    });
+    const mean = X.reduce((a, x) => a + Math.abs(x - Math.round(x * sc) / sc), 0) / X.length;
+    $("#sc-note").innerHTML = s === 0 ? "" : s === 1 ? `absmax = <span class="mono">${fmt(am, 2)}</span> → escala = ${Q} / ${fmt(am, 2)} = <span class="mono">${fmt(sc, 1)}</span>` :
+      s === 2 ? `Se guardan 8 enteros de ${Q === 127 ? 8 : 4} bits y un solo número: <span class="mono">absmax = ${fmt(am, 2)}</span>.` :
+      `Error medio: <span class="mono">${fmt(mean, 4)}</span> con INT${Q === 127 ? 8 : 4}. ${Q === 127 ? "Prueba INT4: solo 15 niveles." : "Con 15 niveles el error crece."}`;
+    $("#sc-Q1").textContent = Q; $("#sc-Q2").textContent = Q;
+    $$("button", $("#sc-b")).forEach(b => b.classList.toggle("on", +b.dataset.q === Q));
+  }
+  [["INT8", 127], ["INT4", 7]].forEach(([t, q]) => { const b = H("button", { "data-q": q }, $("#sc-b"), t); b.addEventListener("click", e => { e.stopPropagation(); Q = q; draw(cur6); }); });
+  return { render(s) { cur6 = s; draw(s); } };
+})();
+
+/* ======= 8 · BLOQUES ======= */
+hooks["s-block"] = (() => {
+  const svg = $("#block-svg"), N = 64, BS = 16, OI = 37, LV = uniL(4);
+  const r = rng(21), base = Array.from({ length: N }, () => gauss(r));
+  const amB = Math.max(...base.filter((_, i) => i !== OI).map(Math.abs));
+  const X = i => 70 + i * (1160 / N) + 6, BW = 1160 / N - 6;
+  const PAN = [{ y0: 20, t: "Una escala para los 64 pesos" }, { y0: 330, t: "Una escala por bloque de 16" }];
+  const H2 = 260, YC = p => p.y0 + 40 + H2 / 2 - 20, SCL = (H2 / 2 - 34) / amB;
+  const gs = PAN.map((p, pi) => {
+    const g = S("g", { class: pi ? "g2" : "" }, svg);
+    S("text", { x: 70, y: p.y0 + 18, class: "pt" }, g).textContent = p.t;
+    S("line", { x1: 60, x2: 1236, y1: YC(p), y2: YC(p), stroke: "var(--line)", "stroke-width": 1.5 }, g);
+    if (pi) for (let b = 1; b < N / BS; b++) S("line", { x1: X(b * BS) - 3, x2: X(b * BS) - 3, y1: p.y0 + 36, y2: p.y0 + H2 + 10, stroke: "var(--faint)", "stroke-dasharray": "5 6", "stroke-width": 1.5 }, g);
+    const bars = base.map((_, i) => S("rect", { x: X(i), width: BW, rx: 2, class: "bar", fill: i === OI ? "var(--err)" : "var(--base)", opacity: 0.5 }, g));
+    const dots = base.map((_, i) => S("rect", { x: X(i) - 1, width: BW + 2, height: 4, rx: 2, class: "dq", fill: "var(--ink)" }, g));
+    const lab = S("text", { x: X(OI) + BW / 2, "text-anchor": "middle", class: "ps", fill: "var(--err)" }, g);
+    return { p, bars, dots, lab, g };
+  });
+  let mult = 1;
+  function quant(vals, blocks) {
+    const out = new Array(N);
+    for (let s0 = 0; s0 < N; s0 += blocks) {
+      const blk = vals.slice(s0, s0 + blocks), am = Math.max(...blk.map(Math.abs)) || 1;
+      blk.forEach((v, j) => { out[s0 + j] = LV[nearestL(LV, v / am)] * am; });
+    }
+    return out;
+  }
+  const err = (v, q) => { let se = 0, sw = 0; v.forEach((x, i) => { if (i === OI) return; se += (x - q[i]) ** 2; sw += x * x; }); return Math.sqrt(se / sw) * 100; };
+  function draw(showB) {
+    const v = base.slice(); v[OI] = Math.sign(base[OI] || 1) * amB * mult;
+    const qs = [quant(v, N), quant(v, BS)];
+    gs.forEach((G, pi) => {
+      const yc = YC(G.p), lim = H2 / 2 - 24;
+      v.forEach((x, i) => {
+        const h = Math.max(1, Math.min(Math.abs(x) * SCL, lim));
+        G.bars[i].setAttribute("y", x >= 0 ? yc - h : yc); G.bars[i].setAttribute("height", h);
+        const qy = Math.max(-lim, Math.min(lim, qs[pi][i] * SCL));
+        G.dots[i].style.transform = `translateY(${yc - qy - 2}px)`;
+      });
+      G.lab.setAttribute("y", yc - lim - 10); G.lab.textContent = mult > 1 ? `×${mult}` : "";
+    });
+    gs[1].g.style.opacity = showB ? 1 : 0;
+    $("#bl-ov").textContent = `×${mult}`; $("#bl-o").value = mult;
+    $("#bl-e1").textContent = fmt(err(v, qs[0]), 1); $("#bl-e2").textContent = fmt(err(v, qs[1]), 1);
+  }
+  let st8 = 0;
+  const inp = $("#bl-o");
+  inp.addEventListener("input", () => { mult = +inp.value; draw(st8 >= 2); });
+  inp.addEventListener("change", () => inp.blur());
+  return { render(s) { st8 = s; mult = s === 0 ? 1 : 12; draw(s >= 2); } };
+})();
+
+/* ======= 9 · NF4 ======= */
+hooks["s-nf4"] = (() => {
+  const svg = $("#nf4-svg"), I4 = uniL(4);
+  const sN = blockStats(WS, NF4L), s4 = blockStats(WS, I4);
+  const A = DATA.cuantizacion_a_mano || null;
+  let edges, counts;
+  if (A && A.hist_normalizado) { edges = A.hist_normalizado.bordes; counts = A.hist_normalizado.conteos; }
+  else { edges = Array.from({ length: 121 }, (_, i) => -1 + i / 60); counts = new Array(120).fill(0); sN.xn.forEach(x => { counts[Math.min(119, Math.max(0, Math.floor((x + 1) * 60)))]++; }); }
+  const use = A && A.uso_niveles ? { nf4: A.uso_niveles.nf4, int4: A.uso_niveles.int4 } : { nf4: sN.use, int4: s4.use };
+  const ent = p => -p.filter(x => x > 0).reduce((a, x) => a + x * Math.log2(x), 0);
+  const errs = {};
+  if (A && A.errores) A.errores.forEach(t => { errs[t["método"]] = t["error_relativo_%"]; });
+  const E = { nf4: errs["NF4"] != null ? errs["NF4"] : sN.err, int4: errs["INT4 uniforme"] != null ? errs["INT4 uniforme"] : s4.err };
+  const tot = counts.reduce((a, b) => a + b, 0), dens = counts.map(c => c / tot);
+  const inner = dens.slice(2, -2), cmax = Math.max(...inner) * 1.15;
+  const X = v => 60 + (v + 1) / 2 * 1060, Y = d => 500 - Math.min(d / cmax, 1.05) * 440;
+  dens.forEach((d, i) => S("rect", { x: X(edges[i]) + 0.5, y: Y(d), width: Math.max(1, X(edges[i + 1]) - X(edges[i]) - 1), height: 500 - Y(d), class: "hb" }, svg));
+  S("line", { x1: 50, x2: 1130, y1: 500, y2: 500, stroke: "var(--line)", "stroke-width": 1.5 }, svg);
+  [-1, -0.5, 0, 0.5, 1].forEach(v => S("text", { x: X(v), y: 526, "text-anchor": "middle", class: "tk" }, svg).textContent = fmt(v, v % 1 ? 1 : 0));
+  S("text", { x: X(0), y: 552, "text-anchor": "middle", class: "tk" }, svg).textContent = "peso / absmax de su bloque";
+  const sd = Math.sqrt(sN.xn.filter(x => Math.abs(x) < 0.999).reduce((a, x) => a + x * x, 0) / sN.xn.length);
+  const binw = 2 / counts.length;
+  const pts = []; for (let k = 0; k <= 200; k++) { const v = -1 + k / 100, d = Math.exp(-v * v / (2 * sd * sd)) / (sd * Math.sqrt(2 * Math.PI)) * binw; pts.push(`${k ? "L" : "M"}${X(v)},${Y(d)}`); }
+  const curve = S("path", { d: pts.join(" "), class: "curve" }, svg);
+  const lines = Array.from({ length: 16 }, () => { const l = S("line", { x1: 0, x2: 0, y1: 40, y2: 500, class: "lv" }, svg); l.style.opacity = 0; l.style.transform = `translateX(${X(0)}px)`; return l; });
+  const occ = $("#nf4-occ"), bars = Array.from({ length: 16 }, () => H("i", {}, occ));
+  const mb = $("#nf4-m");
+  [["int4", "INT4 · 15 niveles"], ["nf4", "NF4 · 16 niveles"]].forEach(([k, t]) => { const b = H("button", { "data-k": k }, mb, t); b.addEventListener("click", e => { e.stopPropagation(); show(k); }); });
+  function show(k) {
+    const lv = k === "nf4" ? NF4L : k === "int4" ? I4 : null, u = k ? use[k] : null;
+    lines.forEach((l, i) => { if (lv && i < lv.length) { l.style.transform = `translateX(${X(lv[i])}px)`; l.style.opacity = 0.95; } else l.style.opacity = 0; });
+    const mx = Math.max(...use.nf4, ...use.int4, 1 / 16) * 1.1;
+    bars.forEach((b, i) => { b.style.height = u && i < u.length ? `${u[i] / mx * 100}%` : "0%"; b.style.display = u && i >= u.length ? "none" : ""; });
+    $("#nf4-ideal").style.bottom = `${(1 / (lv ? lv.length : 16)) / mx * 100}%`;
+    $("#nf4-h").textContent = u ? fmt(ent(u), 2) : "—";
+    $("#nf4-e").textContent = k ? fmt(E[k], 1) : "—";
+    $$("button", mb).forEach(b => b.classList.toggle("on", b.dataset.k === k));
+  }
+  $("#nf4-src").textContent = "Pesos simulados (t de Student) con la forma típica de una red · niveles NF4: Dettmers et al. (QLoRA, 2023)";
+  return { render(s) { show(s === 0 ? null : s === 1 ? "int4" : "nf4"); } };
+})();
+
+/* ======= 10 · DOUBLE QUANT ======= */
+hooks["s-dq"] = (() => {
+  ["#dq-c1", "#dq-c2"].forEach(sel => { const h = $(sel); for (let i = 0; i < 64; i++) H("i", {}, h); });
+  return { render() {} };
+})();
+
+/* ======= 11 · MEMORIA Y CALIDAD ======= */
+hooks["s-bench"] = (() => {
+  const host = $("#bench-mem"), MX = 11;
+  [["bf16", 16, 16], ["INT8", 8, 8], ["NF4", 4.5, 4], ["NF4 + DQ", 4.127, 4]].forEach(([n, bits, nb]) => {
+    const lin = E2B.lineal * bits / 8 / 1e9, rest = E2B.resto * 2 / 1e9, naive = E2B.total * nb / 8 / 1e9;
+    const r = H("div", { class: "hbars" }, host); const row = H("div", { class: "r" }, r, `<span>${n}</span><div class="t" style="overflow:visible"><div class="stk" style="height:24px"><i></i><i></i></div><div class="mk2"></div></div><span class="v">${fmt(lin + rest, 1)} GB</span>`);
+    const st = row.querySelector(".stk"); st.style.width = `${(lin + rest) / MX * 100}%`;
+    const [a, b] = st.querySelectorAll("i"); a.style.flex = lin; a.style.background = "var(--bits)"; b.style.flex = rest; b.style.background = "var(--err)";
+    row.querySelector(".mk2").style.left = `${naive / MX * 100}%`;
+  });
+  hbars($("#bench-ppl"), [
+    { label: "Int4", v: 34.34, color: "color-mix(in srgb,var(--bits) 45%,var(--surface2))", text: "34,34" },
+    { label: "FP4 (E2M1)", v: 31.07, color: "color-mix(in srgb,var(--bits) 60%,var(--surface2))", text: "31,07" },
+    { label: "FP4 (E3M0)", v: 29.48, color: "color-mix(in srgb,var(--bits) 75%,var(--surface2))", text: "29,48" },
+    { label: "NF4 + DQ", v: 27.41, color: "var(--bits)", text: "27,41" },
+  ], 36);
+  return { render() {} };
+})();
+
+/* ======= 12 · 16 BYTES ======= */
+hooks["s-full"] = (() => {
+  const P = 5.1;
+  const PARTS = [["pesos bf16", 2, "var(--base)", 1], ["gradiente", 2, "color-mix(in srgb,var(--base) 45%,var(--surface2))", 1], ["copia fp32", 4, "var(--bits)", 2], ["Adam m", 4, "var(--err)", 2], ["Adam v", 4, "color-mix(in srgb,var(--err) 65%,var(--surface2))", 2]];
+  const bx = $("#full-bytes"), lb = $("#full-labs");
+  const cells = []; PARTS.forEach(([n, b, c, st]) => { for (let i = 0; i < b; i++) cells.push({ c, st }); });
+  const els = cells.map(() => H("div", { class: "by" }, bx));
+  const labs = PARTS.map(([n, b, c, st]) => { const e = H("div", { class: "bl", "data-step": st }, lb, `<b>${b}</b>${n}`); e.style.gridColumn = `span ${b}`; return e; });
+  const q = EST.qlora;
+  const MAX = 90;
+  function render(s) {
+    els.forEach((e, i) => { const on = s >= cells[i].st; e.classList.toggle("on", on); e.style.background = on ? cells[i].c : "transparent"; e.style.borderColor = on ? cells[i].c : "var(--line)"; });
+    const n = cells.filter(c => s >= c.st).length;
+    $("#full-tot").innerHTML = s === 0 ? "Un parámetro: ¿cuántos bytes?" : `<span class="mono">${n}</span> bytes por parámetro${s >= 3 ? ` × ${fmt(P, 1)} B = <span class="mono" style="color:var(--err)">${fmt(16 * P, 1)} GB</span>` : ""}`;
+    const b1 = $("#full-bar1"), b2 = $("#full-bar2");
+    b1.querySelector(".f").style.width = s >= 3 ? `${Math.min(16 * P / MAX, 1) * 100}%` : "0%";
+    b1.querySelector(".l4").style.left = `${24 / MAX * 100}%`; b2.querySelector(".l4").style.left = `${24 / MAX * 100}%`;
+    $("#full-gb1").textContent = s >= 3 ? `${fmt(16 * P, 1)} GB` : "";
+    b2.querySelector(".f").style.width = s >= 4 && q ? `${q / MAX * 100}%` : s >= 4 ? "6%" : "0%";
+    $("#full-gb2").textContent = s >= 4 ? `≈ ${fmt(q, 1)} GB (estimación)` : "";
+  }
+  return { render };
+})();
+
+/* ======= 14 · CAPAS ======= */
+hooks["s-layers"] = (() => {
+  // parámetros de LoRA por r: Σ r·(d_in + d_out) sobre las 525 matrices de Gemma 4 E2B
+  const PR = r => r * 2370048;
+  const show = r => { const p = PR(r); $("#ly-p").textContent = fmt(p / 1e6, 1); $("#ly-pu").textContent = `M · ${fmt(p / E2B.total * 100, 2)} % del modelo`; $("#ly-mb").textContent = fmt(p * 4 / 1e6, 0); $("#ly-mbu").textContent = `MB en fp32 · ${fmt(p * 2 / 1e6, 0)} en bf16`; };
+  const rb = $("#ly-r");
+  [4, 8, 16, 32, 64].forEach(r => {
+    const b = H("button", { "data-r": r }, rb, `r = ${r}`);
+    b.addEventListener("click", e => { e.stopPropagation(); $$("button", rb).forEach(x => x.classList.toggle("on", x === b)); show(r); });
+    if (r === 8) b.classList.add("on");
+  });
+  show(8);
+  return { render(s) { $("#s-layers").classList.toggle("lit", s >= 1); } };
+})();
+
+/* ======= 15 · HIPERPARÁMETROS ======= */
+hooks["s-hyper"] = (() => {
+  const R = [
+    ["Modelo base", "gemma-4-E2B-it · NF4 · doble cuantización · cómputo bf16", 0, "Base congelada en 4 bits", "La base no se entrena: se guarda en <code>NF4</code> con doble cuantización y se des-cuantiza a <code>bf16</code> para cada multiplicación."],
+    ["Rango r · α · dropout", "8 · 16 · 0,05", 1, "r = 8, α = 16", "<code>r</code> es el ancho del cuello de botella: cuántas direcciones de cambio caben. La corrección se multiplica por <code>α/r = 2</code>. El dropout se aplica a la entrada del adaptador."],
+    ["Módulos", "todas las capas lineales", 1, "all-linear", "Atención (q, k, v, o) y MLP (gate, up, down), más las proyecciones lineales propias de Gemma 4. Más módulos con r bajo suele rendir mejor que pocos módulos con r alto."],
+    ["Optimizador · lote", "AdamW paginado (8 bits) · lote efectivo 16", 2, "AdamW paginado en 8 bits", "Los estados de Adam se guardan en 8 bits y se paginan a la CPU si la GPU se llena. Lote efectivo = lote por paso × acumulación de gradientes."],
+    ["Tasa de aprendizaje", "2e-4 constante · QA corridas 3–4: 5e-5", 2, "2e-4 constante", "La tasa típica de QLoRA. En QA se probó una menor (5e-5) en las corridas 3 y 4."],
+    ["Épocas", "1 · QA corrida 4: 3", 3, "Una época", "Una pasada por los datos. QA probó tres épocas en la corrida 4 y siguió sin pasar el criterio."],
+    ["Longitud máx. · CW · CLF · QA", "640 · 832 · 1.216", 3, "Longitud de secuencia", "Depende del prompt de cada tarea: QA lleva la afirmación, sus tipos y la lista de preguntas."],
+    ["Semilla · sobremuestreo", "42 · 7 · 42 · CLF: tipos escasos hasta 400", 3, "Lo que cambia por tarea", "CLF sobremuestrea los tipos escasos hasta 400 ejemplos. Una semilla por adaptador: el paper reporta una corrida por componente en CW y CLF."],
+  ];
+  const t = $("#hy-t"), x = $("#hy-x");
+  const rows = R.map((r, i) => { const e = H("div", { class: "hr" }, t, `<span class="a">${r[0]}</span><span class="b">${r[1]}</span>`); e.addEventListener("click", ev => { ev.stopPropagation(); pick([i]); }); return e; });
+  function pick(idx) {
+    rows.forEach((e, i) => e.classList.toggle("on", idx.includes(i)));
+    const r = R[idx[0]]; x.innerHTML = `<span class="k">${r[0]}</span><h3>${r[3]}</h3><p>${r[4]}</p>` + idx.slice(1).map(i => `<p><code>${R[i][3]}</code> · ${R[i][4]}</p>`).join("");
+  }
+  return { render(s) { pick(R.map((r, i) => [r[2], i]).filter(([st]) => st === s).map(([, i]) => i)); } };
+})();
+
+/* ======= 16 · RANGO BAJO ======= */
+hooks["s-svd"] = (() => {
+  const svg = $("#svd-svg"), r = 8;
+  const sw = Array.from({ length: 256 }, (_, i) => 0.06 + 0.94 * Math.pow(1 - i / 256, 1.6));
+  const sd = Array.from({ length: 256 }, (_, i) => i < r ? 0.05 * Math.pow(0.8, i) : 1e-7 * Math.pow(0.97, i));
+  const N = 160, X = i => 90 + i / (N - 1) * 1040;
+  const lmin = -5, lmax = 0, Y = v => 40 + (lmax - Math.log10(Math.max(v, 1e-5))) / (lmax - lmin) * 460;
+  S("line", { x1: 90, x2: 1130, y1: 500, y2: 500, class: "ax" }, svg); S("line", { x1: 90, x2: 90, y1: 40, y2: 500, class: "ax" }, svg);
+  [0, -1, -2, -3, -4, -5].forEach(e => S("text", { x: 78, y: Y(10 ** e) + 5, "text-anchor": "end", class: "tk" }, svg).textContent = e === 0 ? "1" : `1e${e}`);
+  [0, 40, 80, 120, 159].forEach(i => S("text", { x: X(i), y: 526, "text-anchor": "middle", class: "tk" }, svg).textContent = String(i + 1));
+  S("text", { x: 610, y: 556, "text-anchor": "middle", class: "tl" }, svg).textContent = "índice del valor singular (de mayor a menor)";
+  S("text", { x: 90, y: 22, class: "tl" }, svg).textContent = "valor singular / el mayor de W (escala log) · ilustración";
+  const path = arr => arr.slice(0, N).map((v, i) => `${i ? "L" : "M"}${X(i)},${Y(v)}`).join(" ");
+  const pw = S("path", { d: path(sw), class: "cw" }, svg), pd = S("path", { d: path(sd), class: "cd" }, svg);
+  S("line", { x1: X(r - 1) + 6, x2: X(r - 1) + 6, y1: 40, y2: 500, stroke: "var(--bits)", "stroke-width": 2, "stroke-dasharray": "6 6" }, svg);
+  S("text", { x: X(60), y: Y(sw[60]) - 16, class: "tl", fill: "var(--base)" }, svg).textContent = "W · pesos de una capa";
+  const ld = S("text", { x: X(r) + 20, y: Y(sd[r + 4]) - 10, class: "tl", fill: "var(--lora)" }, svg); ld.textContent = `ΔW = (α/r)·B·A · cae después de r = ${r}`;
+  const T = [["r", "WikiSQL", "MultiNLI"], ["1", "73,4", "91,3"], ["2", "73,3", "91,4"], ["4", "73,7", "91,3"], ["8", "73,8", "91,6"], ["64", "73,5", "91,4"]];
+  $("#sv-tab").innerHTML = T.map((row, i) => `<div class="${i ? "" : "hd"}">${row.map(c => `<span>${c}</span>`).join("")}</div>`).join("");
+  return { render(s) { pw.style.opacity = 1; pd.style.opacity = s >= 1 ? 1 : 0; ld.style.opacity = s >= 1 ? 1 : 0; } };
+})();
+
+/* ======= 17 · QLoRA ======= */
+hooks["s-qlora"] = (() => {
+  const svg = $("#ql-svg");
+  const d = S("defs", {}, svg);
+  const mk = (id, c) => { const m = S("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, d); S("path", { d: "M0,0 L10,5 L0,10 z", fill: c }, m); };
+  mk("arr", "var(--ink)"); mk("arr2", "var(--err)");
+  const box = (g, x, y, w, h, fill, stroke, t1, t2) => { S("rect", { x, y, width: w, height: h, rx: 14, fill, stroke, "stroke-width": 2.5 }, g); S("text", { x: x + w / 2, y: y + h / 2 - (t2 ? 4 : -8), "text-anchor": "middle", class: "t1", fill: "var(--ink)" }, g).textContent = t1; if (t2) S("text", { x: x + w / 2, y: y + h / 2 + 24, "text-anchor": "middle", class: "t2", fill: "var(--mut)" }, g).textContent = t2; };
+  const g0 = S("g", {}, svg);
+  box(g0, 0, 210, 150, 90, "var(--surface)", "var(--line)", "x", "bf16");
+  box(g0, 290, 60, 300, 110, "var(--base-soft)", "var(--base)", "W congelada", "NF4 · 4,127 bits");
+  box(g0, 680, 60, 230, 110, "var(--surface)", "var(--line)", "W·x", "des-cuantizar a bf16");
+  box(g0, 1010, 210, 150, 90, "var(--surface)", "var(--ink)", "h", "bf16");
+  const f1 = [S("path", { d: "M150,240 C220,240 220,115 286,115", class: "fw" }, svg), S("path", { d: "M590,115 L676,115", class: "fw" }, svg), S("path", { d: "M910,115 C970,115 960,240 1006,240", class: "fw" }, svg)];
+  const g1 = S("g", { class: "g" }, svg);
+  box(g1, 290, 350, 130, 100, "var(--lora-soft)", "var(--lora)", "A", "r × d");
+  box(g1, 460, 350, 130, 100, "var(--lora-soft)", "var(--lora)", "B", "d × r");
+  box(g1, 680, 350, 230, 100, "var(--surface)", "var(--line)", "(α/r)·B·A·x", "bf16");
+  const f2 = [S("path", { d: "M150,270 C220,270 220,400 286,400", class: "fw" }, svg), S("path", { d: "M420,400 L456,400", class: "fw" }, svg), S("path", { d: "M590,400 L676,400", class: "fw" }, svg), S("path", { d: "M910,400 C970,400 960,272 1006,272", class: "fw" }, svg)];
+  const g2 = S("g", { class: "g" }, svg);
+  S("path", { d: "M1010,300 C960,480 700,500 560,470", class: "bw" }, g2);
+  S("path", { d: "M560,470 L430,470", class: "bw" }, g2);
+  S("text", { x: 700, y: 530, "text-anchor": "middle", class: "t2", fill: "var(--err)" }, g2).textContent = "gradientes → solo A y B · AdamW paginado 8 bits";
+  S("text", { x: 440, y: 40, "text-anchor": "middle", class: "t2", fill: "var(--base)" }, g2).textContent = "sin gradiente guardado · sin optimizador";
+  const rowsM = [
+    { label: "completo", v: EST.full, color: "var(--err)", text: `${fmt(EST.full, 1)} GB` },
+    { label: "LoRA · bf16", v: EST.lora, color: "var(--base)", text: `${fmt(EST.lora, 1)} GB` },
+    { label: "QLoRA", v: EST.qlora, color: "var(--lora)", text: `${fmt(EST.qlora, 1)} GB` },
+  ];
+  $("#ql-note").textContent = "estimación para Gemma 4 E2B, sin activaciones; la L4 tiene 24 GB · en el paper de QLoRA, ajustar un modelo de 65 B pasa de más de 780 GB a menos de 48 GB";
+  return { render(s) {
+    f1.forEach(p => p.classList.toggle("on", s >= 0)); f2.forEach(p => p.classList.toggle("on", s >= 1));
+    g1.style.opacity = s >= 1 ? 1 : 0; g2.style.opacity = s >= 2 ? 1 : 0;
+    if (s >= 3) hbars($("#ql-mem"), rowsM, EST.full * 1.05);
+  } };
+})();
+
+/* ======= 18 · SERVIR ======= */
+hooks["s-serve"] = (() => {
+  const ad = E2B.lora8 * 2 / 1e9, base = E2B.total * 2 / 1e9;
+  $("#sv-nums").innerHTML = `
+    <div class="metric"><span class="k">Fusionar CW y CLF + base para QA</span><span class="v" style="color:var(--err)">${fmt(3 * base, 1)}</span><span class="u">GB</span><div class="mono" style="font-size:16px;color:var(--mut);margin-top:8px">en bf16 · tres copias del modelo</div></div>
+    <div class="metric"><span class="k">Un base + dos adaptadores</span><span class="v" style="color:var(--lora)">${fmt(base + 2 * ad, 1)}</span><span class="u">GB</span><div class="mono" style="font-size:16px;color:var(--mut);margin-top:8px">en bf16 · cada adaptador ≈ ${fmt(ad * 1000, 0)} MB</div></div>
+    <div class="mono" style="font-size:16px;color:var(--faint);line-height:1.5">Paper de LoRA: fusionado no agrega latencia; el checkpoint de GPT-3 175B pasa de 350 GB a 35 MB</div>`;
+  return { render() {} };
+})();
+
+/* ======= 22 · LO QUE EL F1 NO VE ======= */
+hooks["s-f1"] = (() => {
+  const PERF = [["Preguntas por afirmación", "personas 2,78", [2.78, 3.93, 2.73], 4.5, 2, ""], ["Preguntas distintas", "en todo el conjunto · criterio ≥ 90 %", [98.6, 99.4, 56.7], 100, 1, " %"], ["Genéricas", "«What is the claim?» y similares", [2.3, 0.0, 10.0], 12, 1, " %"], ["De sí o no", "tipo Boolean", [21.4, 10.1, 1.1], 25, 1, " %"]];
+  const host = $("#f1-prof"), WHO = [["personas", "var(--ink)"], ["base", "var(--base)"], ["adaptador", "var(--lora)"]];
+  PERF.forEach(([t, sub, vals, mx, d, u]) => {
+    const c = H("div", { class: "pf" }, host, `<h4>${t}</h4><p>${sub}</p>`);
+    vals.forEach((v, i) => { const r = H("div", { class: "pfr" }, c, `<span>${WHO[i][0]}</span><div class="t"><div class="f"></div></div><span class="v">${fmt(v, d)}${u}</span>`); const f = r.querySelector(".f"); f.style.background = WHO[i][1]; f.dataset.w = `${v / mx * 100}%`; f.style.width = "0%"; });
+  });
+  return { render(s) { $$(".f", host).forEach(f => { f.style.width = s >= 2 ? f.dataset.w : "0%"; }); } };
+})();
+
+/* ======= A1 · CÓDIGO ======= */
+hooks["s-code"] = (() => {
+  const L = [
+    [0, '<span class="k2">from</span> transformers <span class="k2">import</span> AutoModelForCausalLM, BitsAndBytesConfig'],
+    [1, '<span class="k2">from</span> peft <span class="k2">import</span> LoraConfig, PeftModel'],
+    [2, '<span class="k2">from</span> trl <span class="k2">import</span> SFTConfig, SFTTrainer'],
+    [0, ''],
+    [0, 'bnb = BitsAndBytesConfig(load_in_4bit=<span class="n">True</span>, bnb_4bit_quant_type=<span class="s">"nf4"</span>,'],
+    [0, '                         bnb_4bit_use_double_quant=<span class="n">True</span>, bnb_4bit_compute_dtype=torch.bfloat16)'],
+    [0, 'base = AutoModelForCausalLM.from_pretrained(<span class="s">"google/gemma-4-E2B-it"</span>, quantization_config=bnb)'],
+    [1, ''],
+    [1, 'lora = LoraConfig(r=<span class="n">8</span>, lora_alpha=<span class="n">16</span>, lora_dropout=<span class="n">0.05</span>,'],
+    [1, '                  target_modules=<span class="s">"all-linear"</span>, task_type=<span class="s">"CAUSAL_LM"</span>)'],
+    [2, ''],
+    [2, 'args = SFTConfig(optim=<span class="s">"paged_adamw_8bit"</span>, learning_rate=<span class="n">2e-4</span>, lr_scheduler_type=<span class="s">"constant"</span>,'],
+    [2, '                 num_train_epochs=<span class="n">1</span>, per_device_train_batch_size=<span class="n">2</span>,'],
+    [2, '                 gradient_accumulation_steps=<span class="n">8</span>,   <span class="c"># lote efectivo 16</span>'],
+    [2, '                 gradient_checkpointing=<span class="n">True</span>, bf16=<span class="n">True</span>)'],
+    [2, 'SFTTrainer(model=base, args=args, peft_config=lora, train_dataset=datos).train()'],
+    [3, ''],
+    [3, 'modelo = PeftModel.from_pretrained(base, <span class="s">"adaptador-cw"</span>)   <span class="c"># encender</span>'],
+    [3, '<span class="k2">with</span> modelo.disable_adapter():                          <span class="c"># apagar</span>'],
+    [3, '    salida_base = modelo.generate(**entrada)'],
+  ];
+  const pre = $("#code-pre");
+  pre.innerHTML = L.map(([g, t]) => `<span class="ln" data-g="${g}">${t || " "}</span>`).join("");
+  const X = [["1 · Cargar en 4 bits", "NF4 con doble cuantización y cómputo en bf16: la base del paper."], ["2 · Configurar LoRA", "r = 8, α = 16, dropout 0,05, todas las capas lineales."], ["3 · Entrenar", "AdamW paginado en 8 bits, tasa constante 2e-4, una época. Solo se entrenan A y B."], ["4 · Encender y apagar", "El mismo base sirve con y sin adaptador."]];
+  return { render(s) { $$(".ln", pre).forEach(l => l.classList.toggle("hl", +l.dataset.g === s)); $("#code-side").innerHTML = `<span class="k">Paso ${s + 1} de 4</span><h3>${X[s][0]}</h3><p>${X[s][1]}</p>`; } };
+})();
+
+/* ---------------- chrome ---------------- */
+const stage = $("#stage"), deck = $("#deck");
+const chrome = H("div", { class: "chrome" }, stage);
+const actEl = H("div", { class: "act" }, chrome, "<i></i><span></span>");
+const counter = H("div", { class: "counter" }, chrome);
+const prog = H("div", { class: "progress" }, chrome);
+const segs = ACTS.map(a => { const s = H("div", { class: "seg" }, prog, `<div class="bar"><span></span></div><div class="name">${a.name}</div>`); s.style.setProperty("--n", a.to - a.from + 1); return s; });
+function updateChrome() {
+  const raw = slides[cur].dataset.num, n = isNaN(+raw) ? TOTAL : +raw;
+  const ai = ACTS.findIndex(a => n >= a.from && n <= a.to), A = ACTS[ai];
+  actEl.querySelector("span").textContent = `${String(ai + 1).padStart(2, "0")} · ${A.name.replace(/^[IV]+ · /, "")}`;
+  actEl.style.setProperty("--act-c", A.c);
+  counter.innerHTML = isNaN(+raw) ? `<b>${raw}</b> · apéndice` : `<b>${String(n).padStart(2, "0")}</b> / ${TOTAL}`;
+  segs.forEach((s, i) => {
+    const a = ACTS[i], f = n > a.to ? 1 : n < a.from ? 0 : (n - a.from + (maxStep(cur) ? step / maxStep(cur) : 1)) / (a.to - a.from + 1);
+    s.querySelector(".bar>span").style.width = `${Math.min(f, 1) * 100}%`;
+    s.classList.toggle("here", i === ai);
+  });
+}
+
+/* ---------------- navigation ---------------- */
+function render(opts = {}) {
+  slides.forEach((s, k) => s.classList.toggle("active", k === cur));
+  const sl = slides[cur];
+  $$("[data-step]", sl).forEach(e => e.classList.toggle("on", +e.dataset.step <= step));
+  const h = hooks[sl.id]; if (h && h.render) h.render(step);
+  updateChrome();
+  if (MODE === "main" && !opts.noHash) history.replaceState(null, "", `#/${cur + 1}/${step}`);
+  broadcast();
+}
+function go(i, s = 0) { cur = Math.max(0, Math.min(slides.length - 1, i)); step = Math.max(0, Math.min(maxStep(cur), s)); render(); }
+function next() { if (step < maxStep(cur)) { step++; render(); } else if (cur < slides.length - 1) go(cur + 1, 0); }
+function prev() { if (step > 0) { step--; render(); } else if (cur > 0) go(cur - 1, maxStep(cur - 1)); }
+function replay() { const s = step; const h = hooks[slides[cur].id]; if (h && h.render) { h.render(0); setTimeout(() => { for (let k = 1; k <= s; k++) setTimeout(() => h.render(k), (k - 1) * 650); }, 350); } }
+function fromHash() { const m = location.hash.match(/#\/(\d+)(?:\/(\d+))?/); if (m) { cur = Math.max(0, Math.min(slides.length - 1, +m[1] - 1)); step = Math.max(0, Math.min(maxStep(cur), +(m[2] || 0))); } }
+
+function fit() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.setProperty("--s", s); }
+addEventListener("resize", fit);
+
+/* overview */
+let ov = false;
+function overview(on) {
+  ov = on; deck.classList.toggle("ov", on);
+  const n = slides.length, cols = n <= 4 ? 2 : n <= 9 ? 3 : n <= 16 ? 4 : 6, k = 0.94 / cols, rows = Math.ceil(n / cols);
+  const gx = (1920 - cols * 1920 * k) / (cols + 1), gy = Math.max(20, (1080 - rows * 1080 * k) / (rows + 1));
+  slides.forEach((s, i) => {
+    if (on) { const c = i % cols, r = Math.floor(i / cols); s.style.transform = `translate(${gx + c * (1920 * k + gx)}px,${gy + r * (1080 * k + gy)}px) scale(${k})`; const h = hooks[s.id]; if (h && h.render && i !== cur) h.render(maxStep(i)); }
+    else s.style.transform = "";
+  });
+  if (!on) render();
+}
+slides.forEach((s, i) => s.addEventListener("click", () => { if (ov) { overview(false); go(i, 0); } }));
+
+/* presenter sync */
+let pres = null;
+function broadcast() {
+  const msg = { t: "state", cur, step, theme: document.documentElement.dataset.theme };
+  if (MODE === "main" && pres && !pres.closed) pres.postMessage(msg, "*");
+}
+function openPresenter() {
+  const url = location.href.split("#")[0].split("?")[0] + "?presenter";
+  pres = window.open(url, "lora-presenter", "width=1400,height=820");
+  setTimeout(broadcast, 800);
+}
+addEventListener("message", e => {
+  const m = e.data || {};
+  if (MODE === "main") {
+    if (m.t === "nav") { if (m.dir > 0) next(); else if (m.dir < 0) prev(); else if (m.go != null) go(m.go, m.step || 0); }
+    if (m.t === "hello") broadcast();
+    if (m.t === "theme") { setTheme(m.theme); broadcast(); }
+  }
+  if (MODE === "embed" && m.t === "goto") { if (m.theme) setTheme(m.theme); cur = m.cur; step = m.step; render({ noHash: true }); }
+});
+
+/* keyboard */
+function toggleTheme() { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); broadcast(); }
+function onKey(e, send) {
+  if (e.target && e.target.tagName === "INPUT" && (e.target.type === "text" || /Arrow/.test(e.key))) return;
+  const k = e.key;
+  const act = {
+    ArrowRight: () => send(1), ArrowDown: () => send(1), PageDown: () => send(1), " ": () => send(1), Enter: () => send(1),
+    ArrowLeft: () => send(-1), ArrowUp: () => send(-1), PageUp: () => send(-1),
+  }[k];
+  if (act) { e.preventDefault(); act(); return true; }
+  return false;
+}
+if (MODE === "main") {
+  addEventListener("keydown", e => {
+    if (e.target && e.target.tagName === "INPUT" && e.target.type === "text") return;
+    if (onKey(e, d => (d > 0 ? next() : prev()))) { hideHint(); return; }
+    const k = e.key.toLowerCase();
+    if (k === "t") toggleTheme();
+    else if (k === "p") openPresenter();
+    else if (k === "o") overview(!ov);
+    else if (k === "escape") { if (ov) overview(false); $("#help").classList.remove("on"); }
+    else if (k === "b" || k === ".") $("#blackout").classList.toggle("on");
+    else if (k === "f") { if (!document.fullscreenElement) document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
+    else if (k === "r") replay();
+    else if (k === "?" || k === "h") $("#help").classList.toggle("on");
+    else if (k === "home") go(0); else if (k === "end") go(slides.length - 1, maxStep(slides.length - 1));
+  });
+  let tx = null;
+  addEventListener("touchstart", e => { tx = e.touches[0].clientX; }, { passive: true });
+  addEventListener("touchend", e => { if (tx == null) return; const dx = e.changedTouches[0].clientX - tx; if (Math.abs(dx) > 60) (dx < 0 ? next : prev)(); tx = null; });
+  addEventListener("hashchange", () => { fromHash(); render({ noHash: true }); });
+}
+const hint = $("#hint");
+function hideHint() { hint.classList.add("off"); }
+if (MODE !== "main") hint.remove(); else setTimeout(hideHint, 6000);
+
+/* print */
+addEventListener("beforeprint", () => slides.forEach((s, i) => { const h = hooks[s.id]; if (h && h.render) h.render(maxStep(i)); }));
+addEventListener("afterprint", () => render());
+
+/* ---------------- presenter window ---------------- */
+if (MODE === "presenter") {
+  document.body.classList.add("presenter");
+  $("#deck").style.display = "none"; hint.remove();
+  const base = location.href.split("#")[0].split("?")[0];
+  const pv = H("div", { class: "pv" }, document.body, `
+    <div class="col" style="grid-row:1/3">
+      <div class="row" style="justify-content:space-between"><span class="lbl">Actual</span><span class="mono" id="pv-num"></span></div>
+      <div class="frame"><iframe id="pv-cur" src="${base}?embed"></iframe></div>
+      <div class="row"><button id="pv-prev">← anterior</button><button id="pv-next">siguiente →</button><button id="pv-theme">tema</button><button id="pv-reset">reiniciar reloj</button></div>
+      <div class="notes-box" id="pv-notes"></div>
+    </div>
+    <div class="col">
+      <span class="lbl">Siguiente</span>
+      <div class="frame"><iframe id="pv-next-f" src="${base}?embed"></iframe></div>
+      <div class="row" style="justify-content:space-between;align-items:baseline"><span class="timer" id="pv-timer">00:00</span><span class="clock" id="pv-clock"></span></div>
+      <div class="mono" id="pv-step" style="color:var(--mut)"></div>
+    </div>`);
+  const opener = window.opener;
+  const send = m => { if (opener && !opener.closed) opener.postMessage(m, "*"); };
+  let t0 = Date.now();
+  setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("#pv-timer").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; $("#pv-clock").textContent = new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }); }, 500);
+  $("#pv-prev").onclick = () => send({ t: "nav", dir: -1 }); $("#pv-next").onclick = () => send({ t: "nav", dir: 1 });
+  $("#pv-theme").onclick = () => send({ t: "theme", theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" });
+  $("#pv-reset").onclick = () => { t0 = Date.now(); };
+  addEventListener("keydown", e => onKey(e, d => send({ t: "nav", dir: d })));
+  let st = { cur: 0, step: 0, theme: document.documentElement.dataset.theme };
+  function paint() {
+    setTheme(st.theme);
+    const nx = st.step < maxStep(st.cur) ? { cur: st.cur, step: st.step + 1 } : { cur: Math.min(st.cur + 1, slides.length - 1), step: 0 };
+    $("#pv-cur").contentWindow.postMessage({ t: "goto", cur: st.cur, step: st.step, theme: st.theme }, "*");
+    $("#pv-next-f").contentWindow.postMessage({ t: "goto", cur: nx.cur, step: nx.step, theme: st.theme }, "*");
+    const sl = slides[st.cur];
+    $("#pv-num").textContent = `${sl.dataset.num} / ${TOTAL} · ${sl.dataset.title}`;
+    $("#pv-step").textContent = `paso ${st.step} de ${maxStep(st.cur)}`;
+    const notes = sl.querySelector(".notes"); $("#pv-notes").innerHTML = notes ? notes.innerHTML : "";
+  }
+  addEventListener("message", e => { const m = e.data || {}; if (m.t === "state") { st = m; paint(); } });
+  ["#pv-cur", "#pv-next-f"].forEach(s => $(s).addEventListener("load", paint));
+  send({ t: "hello" });
+  if (!opener) paint();
+}
+
+/* ---------------- start ---------------- */
+fit();
+if (MODE === "main") fromHash();
+if (MODE !== "presenter") render({ noHash: true });
+})();
+</script>
+</body>
+</html>
