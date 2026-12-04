@@ -1,7 +1,6 @@
 # Datasets
 
-Datos usados por los notebooks, alojados en Google Drive. Si un enlace pide solicitar acceso, ese recurso todavía no se ha
-abierto al público.
+Datos usados por los notebooks, alojados en Google Drive y abiertos en modo de solo lectura a cualquiera que tenga el enlace.
 
 Todos los archivos listados salen de **AVeriTeC** o de **CheckThat!**. Al usarlos aplica la licencia de su fuente (ver
 [Licencias y atribución](#licencias-y-atribución)).

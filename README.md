@@ -48,5 +48,9 @@ Enlaces a los datos en Google Drive, con filas, fuente y licencia: [`datasets/RE
 
 ## Datos y licencias
 
-Las salidas de los notebooks pueden contener texto de datasets de terceros (por ejemplo AVeriTeC, CC BY-NC 4.0, y otros con
-redistribución restringida). Antes de hacer público este repositorio hay que revisar o limpiar esas salidas.
+Las salidas de los notebooks contienen texto de datasets de terceros, sujeto a la licencia de cada uno: AVeriTeC
+(CC BY-NC 4.0, solo uso no comercial), CheckThat! 2024 (CC BY-SA 4.0) y FEVER, entre otros. Las atribuciones están en
+[`datasets/README.md`](datasets/README.md). El 2026-12-04 se comprobó por coincidencia de texto que el repositorio no
+incluye filas de MultiCW ni de LESA, cuyas condiciones no permiten redistribuirlas.
+
+El notebook de `notebooks/07-references/` es de terceros (Hugging Face) y conserva su autoría.
