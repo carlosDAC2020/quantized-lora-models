@@ -8,7 +8,8 @@ notebooks con los que se construyó.
 
 **"Especializar sin reentrenar: LoRA y modelos cuantizados"** (en español, unos 120 minutos).
 
-- [`presentation/index.html`](presentation/index.html): descarga el archivo y ábrelo en el navegador; funciona sin internet.
+- **Verla en línea: <https://carlosdac2020.github.io/quantized-lora-models/>**
+- [`presentation/index.html`](presentation/index.html): también se puede descargar y abrir en el navegador; funciona sin internet.
   Teclas: ← → avanzar, P presentador, T tema, O vista general, F pantalla completa.
 - [`presentation/README.md`](presentation/README.md): guion diapositiva por diapositiva.
 - [`presentation/PLAN.md`](presentation/PLAN.md): estructura, fuentes y reglas de contenido.
